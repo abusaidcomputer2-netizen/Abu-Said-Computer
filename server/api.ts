@@ -44,6 +44,14 @@ export function getBdDateStr(d: Date = new Date()): string {
   return `${yr}-${mo}-${da}`;
 }
 
+export function getBdTimeStr(d: Date = new Date()): string {
+  const bdTime = new Date(d.getTime() + (6 * 60 + d.getTimezoneOffset()) * 60000);
+  const hh = String(bdTime.getHours()).padStart(2, '0');
+  const mm = String(bdTime.getMinutes()).padStart(2, '0');
+  const ss = String(bdTime.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
 function getNextPrefixedId(table: string, prefix: string): string {
   const maxObj = queryOne<{ m: number }>(`SELECT MAX(id) as m FROM ${table}`);
   return `${prefix}-${(maxObj?.m || 0) + 1001}`;
@@ -392,13 +400,16 @@ apiRouter.put('/products/:id', (req: Request, res: Response) => {
     const cat = category || 'Photocopy';
     let finalSl = parseInt(sl, 10) || 1;
 
-    // Preserve existing stock strictly — stock only changes via purchase, sale, or usage
+    // Preserve existing stock strictly for Stationery; initialize to 0 if moved to Stationery, or null if moved to non-Stationery
     const existing = queryOne('SELECT stock_qty FROM products WHERE id = ?', [id]);
-    const preservedStock = existing ? existing.stock_qty : null;
+    const isStationery = cat.toLowerCase().includes('stationery');
+    const preservedStock = isStationery
+      ? (existing && existing.stock_qty !== null && existing.stock_qty !== undefined ? existing.stock_qty : 0)
+      : null;
 
     runSql(
-      'UPDATE products SET sl = ?, category = ?, name = ?, selling_price = ?, cost_price = ?, low_stock_limit = ? WHERE id = ?',
-      [finalSl, cat, name.trim(), parseFloat(price) || 0, parseFloat(costPrice) || 0, parseFloat(lowStockLimit) || 5, id]
+      'UPDATE products SET sl = ?, category = ?, name = ?, selling_price = ?, cost_price = ?, stock_qty = ?, low_stock_limit = ? WHERE id = ?',
+      [finalSl, cat, name.trim(), parseFloat(price) || 0, parseFloat(costPrice) || 0, preservedStock, parseFloat(lowStockLimit) || 5, id]
     );
 
     const updatedRecord = {
@@ -772,12 +783,15 @@ apiRouter.post('/sales', (req: Request, res: Response) => {
         parseFloat(it.qty) || 1, parseFloat(it.total) || 0
       ]);
 
-      // Deduct product stock automatically across all inventory items
-      const prod = queryOne('SELECT id, stock_qty FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))', [it.name]);
-      if (prod && prod.stock_qty !== null && prod.stock_qty !== undefined) {
-        const soldQty = parseFloat(it.qty) || 1;
-        const newStock = Math.max(0, (prod.stock_qty || 0) - soldQty);
-        runSql('UPDATE products SET stock_qty = ? WHERE id = ?', [newStock, prod.id]);
+      // Deduct product stock automatically for stationery inventory items
+      const isStatItem = it.category && String(it.category).toLowerCase().includes('stationery');
+      if (isStatItem && it.name) {
+        const prod = queryOne('SELECT id, stock_qty FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))', [it.name]);
+        if (prod && prod.stock_qty !== null && prod.stock_qty !== undefined) {
+          const soldQty = parseFloat(it.qty) || 1;
+          const newStock = Math.max(0, (prod.stock_qty || 0) - soldQty);
+          runSql('UPDATE products SET stock_qty = ? WHERE id = ?', [newStock, prod.id]);
+        }
       }
     }
 
@@ -790,7 +804,7 @@ apiRouter.post('/sales', (req: Request, res: Response) => {
       `, [
         `INV-${invoiceNo}`, dateStr, finalCustName, cleanPhone,
         cleanAddress, 'Memo / Bill', dueDesc, dueVal, 0,
-        user || 'Staff', `${dateStr} ${now.toTimeString().split(' ')[0]}`
+        user || 'Staff', `${dateStr} ${getBdTimeStr(now)}`
       ]);
       if (!isCashCustomer) {
         upsertDueCustomerInDb(finalCustName, cleanPhone, cleanAddress);
@@ -1129,7 +1143,7 @@ apiRouter.post('/due-ledger/payment', (req: Request, res: Response) => {
 
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
-    const timestampStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
+    const timestampStr = `${dateStr} ${getBdTimeStr(now)}`;
 
     const entryId = getNextPrefixedId('due_ledger', 'PAY');
 
@@ -1185,7 +1199,7 @@ apiRouter.post('/purchases', (req: Request, res: Response) => {
 
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
-    const timestampStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
+    const timestampStr = `${dateStr} ${getBdTimeStr(now)}`;
 
     let grandTotal = 0;
     const itemSummaries: string[] = [];
@@ -1228,7 +1242,7 @@ apiRouter.post('/purchases', (req: Request, res: Response) => {
     runSql(`
       INSERT INTO expenses (expense_id, timestamp, date, category, description, amount, user_name)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `, [expId, timestampStr, dateStr, 'Stationery Products Purchase', expDesc, grandTotal, user || 'Staff']);
+    `, [expId, timestampStr, dateStr, cleanExpenseCategory('Stationery Products Purchase'), expDesc, grandTotal, user || 'Staff']);
 
     return res.json({ status: 'success', message: `${items.length} items purchased and stock increased!` });
   } catch (err: any) {
@@ -1306,7 +1320,7 @@ apiRouter.post('/photocopy-paper', (req: Request, res: Response) => {
     const expId = getNextPrefixedId('expenses', 'EXP');
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
-    const timestampStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
+    const timestampStr = `${dateStr} ${getBdTimeStr(now)}`;
     const expDesc = `Paper Usage: ${qVal} unit(s) ${pName}${notes ? ` [${notes.trim()}]` : ''}`;
 
     runSql(`
@@ -1360,7 +1374,7 @@ apiRouter.post('/expenses', (req: Request, res: Response) => {
 
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
-    const timestampStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
+    const timestampStr = `${dateStr} ${getBdTimeStr(now)}`;
 
     const expId = getNextPrefixedId('expenses', 'EXP');
     const cleanCategory = cleanExpenseCategory(category || 'Other Expenses');
@@ -1463,6 +1477,12 @@ apiRouter.post('/cash-closings', (req: Request, res: Response) => {
 
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
+    if (!isDateTodayOrYesterday(dateStr)) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'পুরাতন দিনের ক্যাশ ক্লোজিং পরিবর্তন করা সম্পূর্ণ নিষিদ্ধ! শুধুমাত্র আজ অথবা গতকালের ক্যাশ ক্লোজিং সেভ করা যাবে।'
+      });
+    }
     const closedAt = now.toLocaleString('en-US', { timeZone: 'Asia/Dhaka', hour12: true });
 
     const existing = queryOne('SELECT id FROM cash_closings WHERE date = ?', [dateStr]);
@@ -1993,12 +2013,12 @@ apiRouter.post('/google-sheets/sync', async (req: Request, res: Response) => {
           const timestamp = r[9] ? r[9].trim() : (`${date} 12:00:00`);
 
           runSql('INSERT INTO due_ledger (entry_id, date, customer_name, customer_phone, customer_address, transaction_type, description, due_dr, paid_cr, user_name, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-            entryId, date, custName, phone, 'Paduar Bazar, Cumilla', transType, desc, dueDr, paidCr, user, timestamp
+            entryId, date, custName, phone, '', transType, desc, dueDr, paidCr, user, timestamp
           ]);
           importedDues++;
 
           if (!customersMap.has(custName.toLowerCase())) {
-            customersMap.set(custName.toLowerCase(), { name: custName, phone, address: 'Paduar Bazar, Cumilla' });
+            customersMap.set(custName.toLowerCase(), { name: custName, phone, address: '' });
           }
         }
       }
@@ -2047,7 +2067,7 @@ apiRouter.post('/google-sheets/sync', async (req: Request, res: Response) => {
           }
 
           runSql('INSERT INTO sales (invoice_no, timestamp, date, user_name, customer_name, customer_phone, customer_address, category_summary, description, subtotal, discount, grand_total, paid, due, items_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-            invNo, timestamp, date, user, customer, phone, 'Paduar Bazar, Cumilla', category, desc, subtotal, discount, netTotal, paid, due, JSON.stringify(items)
+            invNo, timestamp, date, user, customer, phone, '', category, desc, subtotal, discount, netTotal, paid, due, JSON.stringify(items)
           ]);
           importedSales++;
 
@@ -2061,8 +2081,8 @@ apiRouter.post('/google-sheets/sync', async (req: Request, res: Response) => {
             importedSaleItems++;
           }
 
-          if (customer && customer !== 'General Customer' && !customersMap.has(customer.toLowerCase())) {
-            customersMap.set(customer.toLowerCase(), { name: customer, phone, address: 'Paduar Bazar, Cumilla' });
+          if (customer && customer !== 'General Customer' && customer.toLowerCase() !== 'cash customer' && !customersMap.has(customer.toLowerCase())) {
+            customersMap.set(customer.toLowerCase(), { name: customer, phone, address: '' });
           }
         }
       }
@@ -2177,7 +2197,7 @@ apiRouter.post('/google-sheets/sync', async (req: Request, res: Response) => {
         const custExists = queryOne('SELECT id FROM customers WHERE LOWER(name) = LOWER(?)', [customer]);
         if (!custExists) {
           runSql('INSERT INTO customers (sl, name, phone, address) VALUES (?, ?, ?, ?)', [
-            importedCustomers + 1, customer, phone, address || 'Paduar Bazar, Cumilla'
+            importedCustomers + 1, customer, phone, address || ''
           ]);
           importedCustomers++;
         }
@@ -2207,7 +2227,7 @@ apiRouter.post('/google-sheets/sync', async (req: Request, res: Response) => {
         INSERT OR REPLACE INTO sales (invoice_no, timestamp, date, user_name, customer_name, customer_phone, customer_address, category_summary, description, subtotal, discount, grand_total, paid, due, items_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
-        invNo, `${date} 12:00:00`, date, user, customer, phone, address || 'Paduar Bazar, Cumilla', category, desc, subtotal, discount, total, paid, due, JSON.stringify(items)
+        invNo, `${date} 12:00:00`, date, user, customer, phone, address || '', category, desc, subtotal, discount, total, paid, due, JSON.stringify(items)
       ]);
       importedSales++;
 
@@ -2231,7 +2251,7 @@ apiRouter.post('/google-sheets/sync', async (req: Request, res: Response) => {
           INSERT INTO due_ledger (entry_id, date, customer_name, customer_phone, customer_address, transaction_type, description, due_dr, paid_cr, user_name, timestamp)
           VALUES (?, ?, ?, ?, ?, 'due_added', ?, ?, 0, ?, ?)
         `, [
-          entryId, date, customer, phone, address || 'Paduar Bazar, Cumilla', `Invoice #${invNo} - ${category}`, due, user, `${date} 12:00:00`
+          entryId, date, customer, phone, address || '', `Invoice #${invNo} - ${category}`, due, user, `${date} 12:00:00`
         ]);
         importedDues++;
       }

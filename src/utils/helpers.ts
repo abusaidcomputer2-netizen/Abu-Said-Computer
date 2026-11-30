@@ -86,17 +86,19 @@ export function formatPeriodHeader(fromD?: string, toD?: string, monthStr?: stri
   return 'All Records';
 }
 
-export function formatInvoicePrintTimestamp(d: Date = new Date()): string {
-  const day = String(d.getDate()).padStart(2, '0');
+export function formatInvoicePrintTimestamp(d?: Date): string {
+  const base = d || new Date();
+  const bd = new Date(base.getTime() + (6 * 60 + base.getTimezoneOffset()) * 60000);
+  const day = String(bd.getDate()).padStart(2, '0');
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const month = months[d.getMonth()];
-  const year = d.getFullYear();
-  let hours = d.getHours();
+  const month = months[bd.getMonth()];
+  const year = bd.getFullYear();
+  let hours = bd.getHours();
   const ampm = hours >= 12 ? 'PM' : 'AM';
   hours = hours % 12 || 12;
   const hoursStr = String(hours).padStart(2, '0');
-  const minutesStr = String(d.getMinutes()).padStart(2, '0');
-  const secondsStr = String(d.getSeconds()).padStart(2, '0');
+  const minutesStr = String(bd.getMinutes()).padStart(2, '0');
+  const secondsStr = String(bd.getSeconds()).padStart(2, '0');
   return `${day}-${month}-${year} ${hoursStr}:${minutesStr}:${secondsStr} ${ampm}`;
 }
 

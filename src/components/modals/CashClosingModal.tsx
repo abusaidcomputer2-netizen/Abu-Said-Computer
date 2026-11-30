@@ -18,7 +18,7 @@ import {
   Eye
 } from 'lucide-react';
 import { CashClosingRecord, SaleRecord, ExpenseRecord, DueRecord, DenominationCounts } from '../../types';
-import { formatCurrency, getLocalDateStr } from '../../utils/helpers';
+import { formatCurrency, getLocalDateStr, getBDNow } from '../../utils/helpers';
 
 interface CashClosingModalProps {
   cashClosings: CashClosingRecord[];
@@ -51,12 +51,9 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
 
   const todayStr = useMemo(() => getLocalDateStr(), []);
   const yesterdayStr = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    const yr = d.getFullYear();
-    const mo = String(d.getMonth() + 1).padStart(2, '0');
-    const da = String(d.getDate()).padStart(2, '0');
-    return `${yr}-${mo}-${da}`;
+    const bdNow = getBDNow();
+    const bdYesterday = new Date(bdNow.getTime() - 24 * 60 * 60 * 1000);
+    return getLocalDateStr(bdYesterday);
   }, []);
 
   // Strict Business Rule: Only today and yesterday can be edited. Any earlier dates are locked/read-only.
@@ -396,6 +393,12 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                     >
                       <option value={todayStr}>📅 Today ({todayStr})</option>
                       <option value={yesterdayStr}>📅 Yesterday ({yesterdayStr})</option>
+                      {closingDate &&
+                        closingDate !== todayStr &&
+                        closingDate !== yesterdayStr &&
+                        !cashClosings.some(c => c.date === closingDate) && (
+                          <option value={closingDate}>📅 {closingDate} (No Saved Closing)</option>
+                        )}
                       {cashClosings
                         .filter(c => c.date !== todayStr && c.date !== yesterdayStr)
                         .map(c => (

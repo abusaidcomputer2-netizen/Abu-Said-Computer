@@ -1,26 +1,30 @@
-import React, { useState } from 'react';
-import { X, BookMarked, Printer, HandCoins, Check, FileText, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
-import { CustomerDueSummary, DueRecord } from '../../types';
+import React, { useState, useEffect } from 'react';
+import { X, BookMarked, Printer, HandCoins, Check, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
+import { CustomerDueSummary, DueRecord, SaleRecord } from '../../types';
 import { formatCurrency, formatDateDisplay, getLocalDateStr, cleanDueDescription } from '../../utils/helpers';
 
 interface DueLedgerModalProps {
   dueRecords: DueRecord[];
+  sales: SaleRecord[];
   customerSummaries: CustomerDueSummary[];
   dueTotals: { shopTotalDue: number; shopTotalPaid: number; netDue: number };
   currentUser: string;
   onClose: () => void;
   onOpenLedgerPrint: (filterCustomer?: string, startDate?: string, endDate?: string, month?: string) => void;
+  onPrintInvoice: (sale: SaleRecord) => void;
   onSubmitPayment: (paymentData: any) => Promise<void>;
   showToast: (msg: string, type: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
   dueRecords,
+  sales,
   customerSummaries,
   dueTotals,
   currentUser,
   onClose,
   onOpenLedgerPrint,
+  onPrintInvoice,
   onSubmitPayment,
   showToast
 }) => {
@@ -39,15 +43,25 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
   const [paymentDesc, setPaymentDesc] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Filter records
+  // Filter records (supports "ALL" or "Name::Phone")
+  const [filterCustName, filterCustPhone = ''] = selectedFilterCust !== 'ALL' ? selectedFilterCust.split('::') : ['', ''];
+  const normFilterPhone = filterCustPhone.replace(/[\s\-\(\)]/g, '');
+
   const filteredRecords = dueRecords.filter(r => {
-    if (selectedFilterCust !== 'ALL' && r.customer.toLowerCase() !== selectedFilterCust.toLowerCase()) return false;
+    if (selectedFilterCust !== 'ALL') {
+      if (r.customer.trim().toLowerCase() !== filterCustName.trim().toLowerCase()) return false;
+      if (normFilterPhone) {
+        const rPhoneNorm = (r.phone || '').replace(/[\s\-\(\)]/g, '');
+        if (rPhoneNorm && rPhoneNorm !== normFilterPhone) return false;
+      }
+    }
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       const matchName = r.customer.toLowerCase().includes(q);
       const matchPhone = (r.phone || '').toLowerCase().includes(q);
       const matchDesc = (r.desc || '').toLowerCase().includes(q);
-      if (!matchName && !matchPhone && !matchDesc) return false;
+      const matchId = (r.id || '').toLowerCase().includes(q);
+      if (!matchName && !matchPhone && !matchDesc && !matchId) return false;
     }
     const dt = (r.date || '').slice(0, 10);
     if (filterMonth && dt && !dt.startsWith(filterMonth)) return false;
@@ -72,7 +86,7 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
     !searchQuery.trim();
 
   const handleCustomerSelectChange = (val: string) => {
-    if (!val) {
+    if (!val || val === 'ALL') {
       setPaymentCustomer('');
       setPaymentPhone('');
       setPaymentAddress('');
@@ -86,7 +100,51 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
     if (m) {
       setPaymentPhone(m.phone || '');
       setPaymentAddress(m.address || '');
+    } else {
+      setPaymentPhone(custPhone || '');
+      setPaymentAddress('');
     }
+  };
+
+  // Auto-sync bottom payment dropdown whenever top filter customer changes
+  const handleFilterCustomerChange = (val: string) => {
+    setSelectedFilterCust(val);
+    if (val === 'ALL') {
+      setPaymentCustomer('');
+      setPaymentPhone('');
+      setPaymentAddress('');
+    } else {
+      handleCustomerSelectChange(val);
+    }
+  };
+
+  // Keep synced selection valid if customer's due becomes 0 after payment
+  useEffect(() => {
+    if (selectedFilterCust !== 'ALL') {
+      const stillActive = customerSummaries.some(c => `${c.name}::${c.phone || ''}` === selectedFilterCust);
+      if (!stillActive) {
+        setSelectedFilterCust('ALL');
+        setPaymentCustomer('');
+        setPaymentPhone('');
+        setPaymentAddress('');
+      }
+    }
+  }, [customerSummaries, selectedFilterCust]);
+
+  // Open single memo detail invoice when clicking print icon next to Memo No
+  const handleRowPrintClick = (r: DueRecord) => {
+    const invMatch = /^INV-(\d+)$/i.exec((r.id || '').trim()) || /Memo\s*#(\d+)/i.exec(r.desc || '');
+    if (invMatch) {
+      const invNo = parseInt(invMatch[1], 10);
+      const matchedSale = sales.find(s => Number(s.invoiceNo) === invNo);
+      if (matchedSale) {
+        onPrintInvoice(matchedSale);
+        return;
+      }
+      showToast(`মেমো #${invNo} এর বিস্তারিত সেলস রেকর্ডে পাওয়া যায়নি।`, 'warning');
+      return;
+    }
+    onOpenLedgerPrint(`${r.customer}::${r.phone || ''}`, filterStartDate, filterEndDate, filterMonth);
   };
 
   const handlePaymentSubmit = async (e: React.FormEvent) => {
@@ -112,9 +170,11 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
         desc: paymentDesc || 'Cash / bKash Payment',
         user: currentUser
       });
-      setPaymentCustomer('');
-      setPaymentPhone('');
-      setPaymentAddress('');
+      if (selectedFilterCust === 'ALL') {
+        setPaymentCustomer('');
+        setPaymentPhone('');
+        setPaymentAddress('');
+      }
       setPaymentAmount('');
       setPaymentDesc('');
     } catch (err: any) {
@@ -216,12 +276,12 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
             <div className="sm:col-span-3">
               <select
                 value={selectedFilterCust}
-                onChange={e => setSelectedFilterCust(e.target.value)}
+                onChange={e => handleFilterCustomerChange(e.target.value)}
                 className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs text-white font-bold focus:outline-none"
               >
                 <option value="ALL">All Due Customers ({customerSummaries.length})</option>
                 {customerSummaries.map((c, idx) => (
-                  <option key={`${c.name}::${c.phone || idx}`} value={c.name}>
+                  <option key={`${c.name}::${c.phone || idx}`} value={`${c.name}::${c.phone || ''}`}>
                     {c.name}{c.phone ? ` (${c.phone})` : ''} (Due: {formatCurrency(c.netBalance)})
                   </option>
                 ))}
@@ -306,9 +366,9 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
                         </div>
                         <button
                           type="button"
-                          onClick={() => onOpenLedgerPrint(r.customer, filterStartDate, filterEndDate, filterMonth)}
+                          onClick={() => handleRowPrintClick(r)}
                           className="p-1 hover:bg-slate-800 text-slate-400 hover:text-amber-400 rounded transition cursor-pointer"
-                          title={`Print ${r.customer}'s Due Ledger`}
+                          title={r.id.startsWith('INV-') ? `View & Print Memo #${r.id.replace('INV-', '')} Details` : `Print ${r.customer}'s Due Ledger`}
                         >
                           <Printer className="w-3.5 h-3.5" />
                         </button>

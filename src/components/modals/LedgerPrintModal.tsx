@@ -1,7 +1,14 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { X, Printer, BookMarked } from 'lucide-react';
 import { CustomerDueSummary, DueRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader, cleanDueDescription } from '../../utils/helpers';
+import {
+  formatCurrency,
+  formatDateDisplay,
+  formatInvoicePrintTimestamp,
+  formatPeriodHeader,
+  cleanDueDescription,
+  recalculateDueSummaries
+} from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface LedgerPrintModalProps {
@@ -25,27 +32,35 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
   currentUser,
   onClose
 }) => {
-  const selectedCust = filterCustomer || 'ALL';
-  const nowFormatted = formatInvoicePrintTimestamp(new Date());
+  const selectedCustRaw = filterCustomer || 'ALL';
+  const nowFormatted = formatInvoicePrintTimestamp();
 
   const handlePrint = () => {
     window.print();
   };
 
-  // Determine single customer vs all
-  const isSingle = Boolean(selectedCust && selectedCust !== 'ALL');
-  
+  // Determine single customer vs all (supports both "Name" and "Name::Phone")
+  const isSingle = Boolean(selectedCustRaw && selectedCustRaw !== 'ALL');
+  const [selectedCustName, selectedCustPhone = ''] = isSingle ? selectedCustRaw.split('::') : ['', ''];
+  const normSelectedPhone = selectedCustPhone.replace(/[\s\-\(\)]/g, '');
+
+  const matchesSelectedCustomer = (name?: string, phone?: string) => {
+    if (!isSingle) return true;
+    if ((name || '').trim().toLowerCase() !== selectedCustName.trim().toLowerCase()) return false;
+    if (normSelectedPhone) {
+      const pNorm = (phone || '').replace(/[\s\-\(\)]/g, '');
+      if (pNorm && pNorm !== normSelectedPhone) return false;
+    }
+    return true;
+  };
+
   // Find customer details from summaries or records
   const targetCust = isSingle
     ? (() => {
-        const fromSummary = customerSummaries.find(
-          c => c.name.trim().toLowerCase() === selectedCust.trim().toLowerCase()
-        );
-        const fromRecord = records.find(
-          r => r.customer.trim().toLowerCase() === selectedCust.trim().toLowerCase()
-        );
+        const fromSummary = customerSummaries.find(c => matchesSelectedCustomer(c.name, c.phone));
+        const fromRecord = records.find(r => matchesSelectedCustomer(r.customer, r.phone));
         return {
-          name: fromSummary?.name || fromRecord?.customer || selectedCust,
+          name: fromSummary?.name || fromRecord?.customer || selectedCustName,
           phone: fromSummary?.phone || fromRecord?.phone || '--',
           address: fromSummary?.address || fromRecord?.address || '--',
         };
@@ -53,7 +68,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
     : null;
 
   const filteredRecords = records.filter(r => {
-    if (isSingle && r.customer.trim().toLowerCase() !== selectedCust.trim().toLowerCase()) return false;
+    if (isSingle && !matchesSelectedCustomer(r.customer, r.phone)) return false;
     const dt = (r.date || '').slice(0, 10);
     if (month && dt && !dt.startsWith(month)) return false;
     if (startDate && dt && dt < startDate) return false;
@@ -61,6 +76,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
     return true;
   });
 
+  // For single-customer detailed ledger totals
   let totalBilled = 0;
   let totalPaid = 0;
   filteredRecords.forEach(r => {
@@ -69,12 +85,19 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
   });
   const netDue = totalBilled - totalPaid;
 
+  // For All Customers consolidated view: one row per active due customer showing only their total outstanding due
+  const hasDateFilter = Boolean(startDate || endDate || month);
+  const consolidatedCustomers: CustomerDueSummary[] = !isSingle
+    ? (hasDateFilter ? recalculateDueSummaries(filteredRecords).customerSummaries : customerSummaries)
+    : [];
+  const consolidatedTotalDue = consolidatedCustomers.reduce((sum, c) => sum + (c.netBalance || 0), 0);
+
   const periodLabel = formatPeriodHeader(startDate, endDate, month);
 
   return (
-    <div className="print-modal-backdrop fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 print:p-0 print:m-0 print:bg-white print:static print:block">
+    <div className="print-modal-backdrop fixed inset-0 z-[60] overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 print:p-0 print:m-0 print:bg-white print:static print:block">
       <div className="print-modal-dialog bg-white text-slate-800 w-full max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl overflow-hidden flex flex-col my-auto border border-slate-200 print:w-full print:max-w-none print:max-h-none print:shadow-none print:border-none print:m-0 print:rounded-none print:static">
-        {/* Top Control Bar (Clean preview header without customer select dropdown) */}
+        {/* Top Control Bar */}
         <div className="no-print bg-slate-50 px-6 py-3.5 border-b border-slate-200 flex justify-between items-center flex-wrap gap-2 flex-shrink-0">
           <div className="flex items-center gap-2">
             <span className="text-xs font-black text-slate-700 uppercase flex items-center gap-1.5">
@@ -83,7 +106,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
             </span>
             {isSingle && (
               <span className="px-2 py-0.5 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                {selectedCust}
+                {targetCust?.name || selectedCustName}
               </span>
             )}
           </div>
@@ -128,7 +151,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
                     <span className="text-[#0062cc]">Abu Said</span> Computer
                   </h2>
                   <p className="text-xs font-bold text-slate-700 tracking-wide mt-1">
-                    {isSingle ? 'Customer Due Ledger Statement' : 'Consolidated Customer Due Statement'}
+                    {isSingle ? 'Customer Due Ledger Statement' : 'Consolidated Customer Due Summary'}
                   </p>
                   <p className="text-[10px] text-slate-500">
                     Office: Bhai Bhai Super Market, 2nd Floor, Paduar Bazar, Cumilla • Mobile: 01904142370
@@ -137,7 +160,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
               </div>
               <div className="text-right flex-shrink-0">
                 <h3 className="text-xl font-black text-amber-900 uppercase">
-                  {isSingle ? 'CUSTOMER DUE STATEMENT' : 'LEDGER STATEMENT'}
+                  {isSingle ? 'CUSTOMER DUE STATEMENT' : 'DUE SUMMARY'}
                 </h3>
                 <p className="text-xs text-slate-600 font-semibold mt-1 text-right">
                   <span className="font-bold text-slate-900">{periodLabel}</span> : Period
@@ -194,103 +217,141 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
                     All Active Due Customers
                   </div>
                   <div className="text-slate-600 font-medium">
-                    Total Due Accounts: <span className="font-bold text-blue-900">{customerSummaries.length} Customers</span>
+                    Total Due Accounts: <span className="font-bold text-blue-900">{consolidatedCustomers.length} Customers</span>
                   </div>
                 </div>
 
                 <div className="col-span-5 text-right space-y-1">
-                  <div className="text-xs font-semibold text-slate-600 flex justify-between">
-                    <span>Total Billed:</span>
-                    <span className="font-black text-slate-900 font-tabular">{formatCurrency(totalBilled)}</span>
-                  </div>
-                  <div className="text-xs font-semibold text-slate-600 flex justify-between">
-                    <span>Total Paid:</span>
-                    <span className="font-black text-emerald-700 font-tabular">{formatCurrency(totalPaid)}</span>
-                  </div>
-                  <div className="text-base font-black text-rose-700 pt-1.5 border-t-2 border-slate-300 flex justify-between items-center">
-                    <span>Net Due:</span>
+                  <div className="text-base font-black text-rose-700 flex justify-between items-center">
+                    <span>Total Net Due:</span>
                     <span className="text-xl font-black text-rose-800 underline font-tabular">
-                      {formatCurrency(netDue)}
+                      {formatCurrency(consolidatedTotalDue)}
                     </span>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Table */}
-            <table className="w-full text-left text-xs border border-slate-200 border-collapse">
-              <thead className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
-                <tr>
-                  <th className="py-2 px-2 text-center w-10 border-r border-slate-200">SL</th>
-                  <th className="py-2 px-3 border-r border-slate-200 w-28">Date</th>
-                  {!isSingle && <th className="py-2 px-3 border-r border-slate-200">Customer Info</th>}
-                  <th className="py-2 px-1.5 border-r border-slate-200 text-center w-16">Particulars</th>
-                  <th className="py-2 px-3 border-r border-slate-200">Description</th>
-                  <th className="py-2 px-3 text-right border-r border-slate-200 w-24">Due (Dr)</th>
-                  <th className="py-2 px-3 text-right border-r border-slate-200 w-24">Paid (Cr)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {filteredRecords.length === 0 ? (
+            {/* Table: Single Customer = Detailed Transactions | All Customers = One Row Per Customer with Total Due Only */}
+            {isSingle ? (
+              <table className="w-full text-left text-xs border border-slate-200 border-collapse">
+                <thead className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
                   <tr>
-                    <td colSpan={isSingle ? 6 : 7} className="py-8 text-center text-slate-500 font-medium">
-                      No transactions found for this customer and period.
-                    </td>
+                    <th className="py-2 px-2 text-center w-10 border-r border-slate-200">SL</th>
+                    <th className="py-2 px-3 border-r border-slate-200 w-28">Date</th>
+                    <th className="py-2 px-1.5 border-r border-slate-200 text-center w-20">Particulars</th>
+                    <th className="py-2 px-3 border-r border-slate-200">Description</th>
+                    <th className="py-2 px-3 text-right border-r border-slate-200 w-24">Due (Dr)</th>
+                    <th className="py-2 px-3 text-right border-r border-slate-200 w-24">Paid (Cr)</th>
                   </tr>
-                ) : (
-                  filteredRecords.map((r, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-center border-r border-slate-200 font-bold text-slate-500 font-tabular">
-                        {i + 1}
-                      </td>
-                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-semibold text-slate-800 whitespace-nowrap">
-                        {formatDateDisplay(r.date)}
-                      </td>
-                      {!isSingle && (
-                        <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-bold text-slate-900">
-                          <div>{r.customer}</div>
-                          <div className="text-[10px] text-slate-500 font-normal">{r.phone}</div>
-                        </td>
-                      )}
-                      <td className="py-2.5 px-1.5 print:py-2 print:px-1 w-16 border-r border-slate-200 font-bold text-amber-800 text-center whitespace-nowrap">
-                        {r.id.startsWith('INV-') ? `#${r.id.replace('INV-', '')}` : r.type}
-                      </td>
-                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 text-slate-700 text-xs">
-                        {cleanDueDescription(r.desc, r.type || '--')}
-                      </td>
-                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right border-r border-slate-200 text-rose-700 font-bold font-tabular">
-                        {r.due > 0 ? formatCurrency(r.due) : '-'}
-                      </td>
-                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right text-emerald-700 font-bold font-tabular">
-                        {r.paid > 0 ? formatCurrency(r.paid) : '-'}
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium">
+                  {filteredRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500 font-medium">
+                        No transactions found for this customer and period.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-              <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-black text-slate-900 text-xs">
-                <tr>
-                  <td colSpan={isSingle ? 4 : 5} className="py-2.5 px-3 text-right font-black">
-                    Total:
-                  </td>
-                  <td className="py-2.5 px-3 text-right text-rose-700 border-r border-slate-200 font-tabular">
-                    {formatCurrency(totalBilled)}
-                  </td>
-                  <td className="py-2.5 px-3 text-right text-emerald-700 font-tabular">
-                    {formatCurrency(totalPaid)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+                  ) : (
+                    filteredRecords.map((r, i) => (
+                      <tr key={i} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-center border-r border-slate-200 font-bold text-slate-500 font-tabular">
+                          {i + 1}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-semibold text-slate-800 whitespace-nowrap">
+                          {formatDateDisplay(r.date)}
+                        </td>
+                        <td className="py-2.5 px-1.5 print:py-2 print:px-1 w-20 border-r border-slate-200 font-bold text-amber-800 text-center whitespace-nowrap">
+                          {r.id.startsWith('INV-') ? `#${r.id.replace('INV-', '')}` : r.type}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 text-slate-700 text-xs">
+                          {cleanDueDescription(r.desc, r.type || '--')}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right border-r border-slate-200 text-rose-700 font-bold font-tabular">
+                          {r.due > 0 ? formatCurrency(r.due) : '-'}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right text-emerald-700 font-bold font-tabular">
+                          {r.paid > 0 ? formatCurrency(r.paid) : '-'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-black text-slate-900 text-xs">
+                  <tr>
+                    <td colSpan={4} className="py-2.5 px-3 text-right font-black">
+                      Total:
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-rose-700 border-r border-slate-200 font-tabular">
+                      {formatCurrency(totalBilled)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-emerald-700 font-tabular">
+                      {formatCurrency(totalPaid)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            ) : (
+              <table className="w-full text-left text-xs border border-slate-200 border-collapse">
+                <thead className="bg-slate-100 text-slate-800 font-bold border-b border-slate-300">
+                  <tr>
+                    <th className="py-2.5 px-2 text-center w-12 border-r border-slate-200">SL</th>
+                    <th className="py-2.5 px-3.5 border-r border-slate-200">Customer Name</th>
+                    <th className="py-2.5 px-3.5 border-r border-slate-200 w-36">Mobile Number</th>
+                    <th className="py-2.5 px-3.5 border-r border-slate-200">Address</th>
+                    <th className="py-2.5 px-3.5 text-right w-32">Total Due</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium">
+                  {consolidatedCustomers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">
+                        No active due customers found for this period.
+                      </td>
+                    </tr>
+                  ) : (
+                    consolidatedCustomers.map((c, i) => (
+                      <tr key={`${c.name}::${c.phone || i}`} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-2.5 print:py-2 text-center border-r border-slate-200 font-bold text-slate-500 font-tabular">
+                          {i + 1}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 border-r border-slate-200 font-bold text-slate-900">
+                          {c.name}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 border-r border-slate-200 font-semibold text-slate-700 font-tabular whitespace-nowrap">
+                          {c.phone || '--'}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 border-r border-slate-200 text-slate-600">
+                          {c.address && c.address.trim() ? c.address.trim() : '--'}
+                        </td>
+                        <td className="py-2.5 px-3.5 print:py-2 text-right font-black text-rose-700 font-tabular text-sm">
+                          {formatCurrency(c.netBalance)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-black text-slate-900 text-xs">
+                  <tr>
+                    <td colSpan={4} className="py-2.5 px-3.5 text-right font-black uppercase">
+                      Grand Total Due ({consolidatedCustomers.length} Customers):
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right text-rose-800 font-black font-tabular text-base">
+                      {formatCurrency(consolidatedTotalDue)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            )}
           </div>
 
           {/* Unified Report Footer matching exact user sample as direct child of print container */}
           <ReportFooter
-            reportTitle="Customer Due Ledger Statement"
+            reportTitle={isSingle ? 'Customer Due Ledger Statement' : 'Consolidated Customer Due Summary'}
             printTimestamp={nowFormatted}
             currentUser={currentUser}
             hideShopInfo={false}
-            leftSignatureLabel="CUSTOMER SIGNATURE"
+            leftSignatureLabel={isSingle ? 'CUSTOMER SIGNATURE' : 'PREPARED BY'}
             rightSignatureLabel="AUTHORIZED SIGNATURE"
           />
         </div>

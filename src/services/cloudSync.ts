@@ -15,7 +15,7 @@ import {
 } from 'firebase/firestore';
 import { User as FirebaseUser } from 'firebase/auth';
 import { auth, db, SHOP_OWNER_EMAIL } from './googleAuth';
-import { normalizeCategory } from '../utils/helpers';
+import { normalizeCategory, getLocalDateStr } from '../utils/helpers';
 import {
   CashClosingRecord,
   Customer,
@@ -216,7 +216,7 @@ function serializeSale(s: SaleRecord) {
   const grand = nonNeg(s.grandTotal, 0);
   const paid = Math.min(grand, nonNeg(s.paid, 0));
   const due = Math.min(grand, nonNeg(s.due, Math.max(0, grand - paid)));
-  const rawDate = trunc(s.rawDate || s.date || new Date().toISOString().slice(0, 10), 30);
+  const rawDate = trunc(s.rawDate || s.date || getLocalDateStr(), 30);
   const items =
     Array.isArray(s.items) && s.items.length > 0
       ? s.items.slice(0, 100).map(it => ({
@@ -265,7 +265,7 @@ function serializeDueRecord(d: DueRecord) {
   return {
     id: docId,
     rowId: anyNum(d.rowId, Date.now()),
-    date: trunc(d.date || new Date().toISOString().slice(0, 10), 30),
+    date: trunc(d.date || getLocalDateStr(), 30),
     customer: trunc(d.customer || 'Customer', 200),
     phone: trunc(d.phone || '', 40),
     address: trunc(d.address || '', 300),
@@ -284,7 +284,7 @@ function serializeExpense(e: ExpenseRecord) {
     rowId: anyNum(e.rowId ?? e.id, Date.now()),
     expId: trunc(e.expId || `EXP-${e.id}`, 80),
     timestamp: trunc(e.timestamp || '', 80),
-    date: trunc(e.date || new Date().toISOString().slice(0, 10), 30),
+    date: trunc(e.date || getLocalDateStr(), 30),
     category: trunc(e.category || 'Other Expenses', 120),
     desc: trunc(e.desc || '', 1000),
     amount: nonNeg(e.amount, 0),
@@ -297,7 +297,7 @@ function serializePurchase(p: PurchaseRecord) {
   return {
     id: docId,
     rowId: anyNum(p.rowId, Date.now()),
-    date: trunc(p.date || new Date().toISOString().slice(0, 10), 30),
+    date: trunc(p.date || getLocalDateStr(), 30),
     timestamp: trunc(p.timestamp || '', 80),
     product: trunc(p.product || 'Product', 200),
     category: trunc(p.category || 'Stationery Products', 120),
@@ -323,7 +323,7 @@ function serializeCashClosing(c: CashClosingRecord) {
   return {
     id: docId,
     rowId: anyNum(c.rowId, Date.now()),
-    date: trunc(c.date || new Date().toISOString().slice(0, 10), 30),
+    date: trunc(c.date || getLocalDateStr(), 30),
     closedAt: trunc(c.closedAt || '', 80),
     user: trunc(c.user || 'Staff', 120),
     openingCash: anyNum(c.openingCash, 0),

@@ -67,36 +67,44 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
   };
 
   const updateItemProduct = (idx: number, pName: string) => {
-    setItems(prev => {
-      const copy = [...prev];
-      copy[idx].product = pName;
-      if (pName !== '__custom__') {
-        const prod = stationeryProducts.find(p => p.name === pName);
-        if (prod && prod.costPrice > 0) {
-          copy[idx].unitCost = prod.costPrice;
-          copy[idx].totalCost = Math.round(prod.costPrice * copy[idx].qty);
+    setItems(prev =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        if (pName === '__custom__' || !pName) {
+          return { ...item, product: pName, unitCost: 0, totalCost: 0 };
         }
-      }
-      return copy;
-    });
+        const prod = stationeryProducts.find(p => p.name === pName);
+        const nextCost = prod && prod.costPrice > 0 ? prod.costPrice : 0;
+        return {
+          ...item,
+          product: pName,
+          unitCost: nextCost,
+          totalCost: Math.round(nextCost * item.qty)
+        };
+      })
+    );
   };
 
   const updateItemQty = (idx: number, qty: number) => {
-    setItems(prev => {
-      const copy = [...prev];
-      copy[idx].qty = Math.max(1, qty);
-      copy[idx].totalCost = Math.round(copy[idx].unitCost * Math.max(1, qty));
-      return copy;
-    });
+    const safeQty = Math.max(1, qty);
+    setItems(prev =>
+      prev.map((item, i) =>
+        i === idx
+          ? { ...item, qty: safeQty, totalCost: Math.round(item.unitCost * safeQty) }
+          : item
+      )
+    );
   };
 
   const updateItemCost = (idx: number, cost: number) => {
-    setItems(prev => {
-      const copy = [...prev];
-      copy[idx].unitCost = cost;
-      copy[idx].totalCost = Math.round(cost * copy[idx].qty);
-      return copy;
-    });
+    const safeCost = Math.max(0, cost);
+    setItems(prev =>
+      prev.map((item, i) =>
+        i === idx
+          ? { ...item, unitCost: safeCost, totalCost: Math.round(safeCost * item.qty) }
+          : item
+      )
+    );
   };
 
   const grandTotalCost = items.reduce((sum, it) => sum + (it.totalCost || 0), 0);
@@ -321,9 +329,10 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
                         type="text"
                         value={it.customProduct}
                         onChange={e => {
-                          const copy = [...items];
-                          copy[idx].customProduct = e.target.value;
-                          setItems(copy);
+                          const val = e.target.value;
+                          setItems(prev =>
+                            prev.map((item, i) => (i === idx ? { ...item, customProduct: val } : item))
+                          );
                         }}
                         placeholder="Type product name..."
                         className="w-full bg-slate-900 border border-emerald-500/60 rounded-lg px-2.5 py-1 text-xs text-white font-semibold focus:outline-none"

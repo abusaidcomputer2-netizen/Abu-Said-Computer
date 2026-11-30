@@ -27,7 +27,7 @@ import {
   Award
 } from 'lucide-react';
 import { User } from '../types';
-import { formatCurrency } from '../utils/helpers';
+import { formatCurrency, getBDNow } from '../utils/helpers';
 
 export type ActiveTab = 
   | 'sales' 
@@ -122,7 +122,7 @@ export const Layout: React.FC<LayoutProps> = ({
     { id: 'users' as ActiveTab, label: 'Users & Permissions', icon: UserCog, perm: 'admin' }
   ];
 
-  const currentDateDisplay = new Date().toLocaleDateString('en-GB', {
+  const currentDateDisplay = getBDNow().toLocaleDateString('en-GB', {
     day: '2-digit',
     month: 'short',
     year: 'numeric'

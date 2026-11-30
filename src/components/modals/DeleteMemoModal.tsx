@@ -80,6 +80,12 @@ export const DeleteMemoModal: React.FC<DeleteMemoModalProps> = ({
               </div>
             </div>
 
+            {!isDeletable && (
+              <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-[11px] font-bold text-rose-300">
+                পুরাতন মেমো ডিলিট করা যাবে না! শুধুমাত্র আজ ও গতকালের মেমো ডিলিট করা যাবে।
+              </div>
+            )}
+
             <div className="flex gap-2.5 pt-1">
               <button
                 type="button"
@@ -90,8 +96,9 @@ export const DeleteMemoModal: React.FC<DeleteMemoModalProps> = ({
               </button>
               <button
                 type="button"
+                disabled={!isDeletable}
                 onClick={handleNext}
-                className="w-1/2 bg-amber-600 hover:bg-amber-500 text-white font-bold py-3 rounded-2xl text-xs transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-1/2 bg-amber-600 hover:bg-amber-500 text-white font-bold py-3 rounded-2xl text-xs transition shadow-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <span>Next Step</span> <ArrowRight className="w-3.5 h-3.5" />
               </button>

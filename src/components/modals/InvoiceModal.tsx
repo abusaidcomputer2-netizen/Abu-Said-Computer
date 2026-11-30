@@ -1,27 +1,76 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { X, Printer, Building2 } from 'lucide-react';
-import { SaleRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, generateBarcodeSvg, numberToWordsTaka } from '../../utils/helpers';
+import { DueRecord, SaleRecord } from '../../types';
+import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, generateBarcodeSvg } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface InvoiceModalProps {
   sale: SaleRecord | null;
+  dueRecords?: DueRecord[];
   currentUser?: string;
   onClose: () => void;
 }
 
-export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, currentUser, onClose }) => {
+export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, dueRecords = [], currentUser, onClose }) => {
+  const { previousDue, totalDueWithPrev } = useMemo(() => {
+    if (!sale || !(sale.due > 0) || !sale.customer || sale.customer.trim().toLowerCase() === 'cash customer') {
+      return { previousDue: 0, totalDueWithPrev: sale?.due || 0 };
+    }
+
+    const custLower = sale.customer.trim().toLowerCase();
+    const salePhoneNorm = (sale.phone || '').replace(/[\s\-\(\)]/g, '');
+    const saleDate = (sale.rawDate || sale.date || '').slice(0, 10);
+    const invId = `INV-${sale.invoiceNo}`;
+
+    const belongsToCustomer = (d: DueRecord) => {
+      if ((d.customer || '').trim().toLowerCase() !== custLower) return false;
+      if (salePhoneNorm) {
+        const dPhoneNorm = (d.phone || '').replace(/[\s\-\(\)]/g, '');
+        if (dPhoneNorm && dPhoneNorm !== salePhoneNorm) return false;
+      }
+      return true;
+    };
+
+    const isThisMemoRecord = (d: DueRecord) =>
+      (d.id || '').trim().toUpperCase() === invId.toUpperCase() ||
+      new RegExp(`Memo\\s*#${sale.invoiceNo}\\b`, 'i').test(d.desc || '');
+
+    const custEntries = dueRecords.filter(belongsToCustomer);
+    const thisRec = custEntries.find(isThisMemoRecord);
+
+    let prevNet = 0;
+    custEntries.forEach(d => {
+      if (isThisMemoRecord(d)) return;
+      const dDate = (d.date || '').slice(0, 10);
+      if (saleDate && dDate) {
+        if (dDate > saleDate) return;
+        if (dDate === saleDate) {
+          const dInvMatch = /^INV-(\d+)$/i.exec((d.id || '').trim());
+          if (dInvMatch && Number(dInvMatch[1]) > Number(sale.invoiceNo)) return;
+          if (thisRec && (d.rowId || 0) > 0 && (thisRec.rowId || 0) > 0 && (d.rowId || 0) > (thisRec.rowId || 0)) return;
+        }
+      }
+      prevNet += (Number(d.due) || 0) - (Number(d.paid) || 0);
+    });
+
+    const cleanPrev = Math.max(0, Math.round(prevNet));
+    return {
+      previousDue: cleanPrev,
+      totalDueWithPrev: cleanPrev + (Number(sale.due) || 0)
+    };
+  }, [sale, dueRecords]);
+
   if (!sale) return null;
 
   const barcodeHtml = generateBarcodeSvg(`AS-${sale.invoiceNo}`);
-  const printTimestamp = formatInvoicePrintTimestamp(new Date());
+  const printTimestamp = formatInvoicePrintTimestamp();
 
   const handlePrint = () => {
     window.print();
   };
 
   return (
-    <div className="print-modal-backdrop fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:p-0 print:m-0 print:bg-white print:static print:block">
+    <div className="print-modal-backdrop fixed inset-0 z-[60] overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:p-0 print:m-0 print:bg-white print:static print:block">
       <div className="print-modal-dialog bg-white text-slate-800 w-full max-w-3xl rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden my-2 sm:my-4 border border-slate-200 print:w-full print:max-w-none print:shadow-none print:border-none print:m-0 print:rounded-none print:static">
         {/* Modal Top Bar (Hidden during printing) */}
         <div className="no-print bg-slate-50 px-4 sm:px-6 py-3 border-b border-slate-200 flex justify-between items-center">
@@ -99,7 +148,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, currentUser, o
                 <div className="text-slate-700 font-medium text-xs sm:text-sm flex items-center gap-1.5">
                   <span className="font-semibold text-slate-600">Mobile:</span>
                   <span className="font-bold text-slate-900 font-tabular text-sm">
-                    {sale.phone || (sale.customer?.toLowerCase() === 'cash customer' ? '-' : '')}
+                    {sale.phone && sale.phone.trim() ? sale.phone.trim() : '-'}
                   </span>
                 </div>
                 <div className="text-slate-700 font-medium text-xs sm:text-sm">
@@ -194,14 +243,34 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, currentUser, o
                           {formatCurrency(sale.paid)}
                         </td>
                       </tr>
-                      <tr className="bg-rose-50 text-rose-950 border-b border-rose-300">
+                      <tr className="bg-rose-50 text-rose-950 border-b border-rose-200">
                         <td colSpan={4} className="py-2 px-4 text-right font-black text-sm sm:text-base">
-                          Due Amount:
+                          {previousDue > 0 ? 'Current Memo Due:' : 'Due Amount:'}
                         </td>
                         <td className="py-2 px-4 text-right font-black text-base sm:text-lg text-rose-700 font-tabular">
                           {formatCurrency(sale.due)}
                         </td>
                       </tr>
+                      {previousDue > 0 && (
+                        <>
+                          <tr className="bg-amber-50/70 text-amber-950 border-b border-amber-200">
+                            <td colSpan={4} className="py-2 px-4 text-right font-bold sm:text-sm">
+                              Previous Due:
+                            </td>
+                            <td className="py-2 px-4 text-right font-black text-amber-800 font-tabular text-sm sm:text-base">
+                              {formatCurrency(previousDue)}
+                            </td>
+                          </tr>
+                          <tr className="bg-rose-100/90 text-rose-950 border-y-2 border-rose-500">
+                            <td colSpan={4} className="py-2.5 px-4 text-right font-black text-sm sm:text-base uppercase tracking-wide">
+                              Total Due (Prev + Current):
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-black text-base sm:text-lg text-rose-800 font-tabular">
+                              {formatCurrency(totalDueWithPrev)}
+                            </td>
+                          </tr>
+                        </>
+                      )}
                     </>
                   )}
                 </tfoot>
@@ -226,7 +295,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, currentUser, o
                       DUE
                     </span>
                     <span className="block text-xs font-black text-rose-800 mt-1 font-tabular">
-                      Due Amount: {formatCurrency(sale.due)}
+                      {previousDue > 0
+                        ? `Total Due: ${formatCurrency(totalDueWithPrev)}`
+                        : `Due Amount: ${formatCurrency(sale.due)}`}
                     </span>
                   </div>
                 </div>

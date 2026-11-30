@@ -6,12 +6,10 @@ import {
   ArrowRight, 
   Eye, 
   EyeOff, 
-  ShieldCheck,
   CheckCircle2,
   AlertCircle,
   Info,
-  AlertTriangle,
-  Cloud
+  AlertTriangle
 } from 'lucide-react';
 import { 
   User, 
@@ -77,7 +75,7 @@ import {
   dispatchClientAutoBackup,
   ShopSnapshotPayload
 } from './services/cloudSync';
-import { normalizeCategory, recalculateDueSummaries, getLocalDateStr, isDateTodayOrYesterday, formatCurrency } from './utils/helpers';
+import { normalizeCategory, recalculateDueSummaries, getLocalDateStr, getBDNow, isDateTodayOrYesterday, formatCurrency } from './utils/helpers';
 import { 
   FALLBACK_USERS, 
   FALLBACK_PRODUCTS, 
@@ -890,7 +888,7 @@ export default function App() {
 
     const isEdit = !!payload.id;
     const origSale = isEdit ? sales.find(s => s.id === payload.id) : null;
-    const now = new Date();
+    const now = getBDNow();
     const todayLocal = getLocalDateStr(now);
     const newId = payload.id || Date.now();
     const invoiceNo = origSale?.invoiceNo || (isEdit ? payload.id : Math.max(4000, ...sales.map(s => s.invoiceNo || 4000)) + 1);
@@ -1240,7 +1238,7 @@ export default function App() {
     }
 
     if (backendUnavailable) {
-      const now = new Date();
+      const now = getBDNow();
       const dateStr = payload.date || getLocalDateStr(now);
       const newDueRec: DueRecord = {
         rowId: Date.now(),
@@ -1303,7 +1301,7 @@ export default function App() {
     }
 
     if (backendUnavailable && Array.isArray(payload.items)) {
-      const now = new Date();
+      const now = getBDNow();
       const dateStr = payload.date || getLocalDateStr(now);
       const tsStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
       let grandTotal = 0;
@@ -1485,7 +1483,7 @@ export default function App() {
       if (!pName || qVal <= 0) {
         throw new Error('Valid product name and quantity greater than 0 required');
       }
-      const now = new Date();
+      const now = getBDNow();
       const dateStr = payload.date || getLocalDateStr(now);
       const tsStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
       const updatedProducts = products.map(p => {
@@ -1560,7 +1558,7 @@ export default function App() {
         }
       }
 
-      const now = new Date();
+      const now = getBDNow();
       const expId = payload.id || Date.now();
       const dateStr = payload.date || existingExp?.date || getLocalDateStr(now);
       const newExp: ExpenseRecord = {
@@ -1642,11 +1640,14 @@ export default function App() {
     }
 
     if (backendUnavailable) {
+      if (!isDateTodayOrYesterday(payload.date)) {
+        throw new Error('পুরাতন দিনের ক্যাশ ক্লোজিং পরিবর্তন করা যাবে না! শুধুমাত্র আজ অথবা গতকালের ক্যাশ ক্লোজিং সেভ করা যাবে।');
+      }
       const newRec: CashClosingRecord = {
         id: `CC-${payload.date}`,
         rowId: Date.now(),
         date: payload.date,
-        closedAt: new Date().toLocaleTimeString(),
+        closedAt: getBDNow().toLocaleTimeString(),
         user: payload.user || (currentUser?.username || 'Staff'),
         openingCash: payload.openingCash,
         prevShortageDeducted: payload.prevShortageDeducted,
@@ -2029,31 +2030,6 @@ export default function App() {
               <span>{loginLoading ? 'Signing in...' : 'Sign In'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
-
-            <div className="pt-3 border-t border-slate-800 space-y-2.5 text-center">
-              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 font-semibold">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Permanent Device Session • Cloud Auto-Sync</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleConnectCloudSync}
-                className={`w-full py-2 px-3 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-2 cursor-pointer ${
-                  isAuthorizedCloudUser(googleUser)
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-slate-800/80 hover:bg-slate-800 border-slate-700 text-blue-300'
-                }`}
-              >
-                <Cloud className="w-3.5 h-3.5" />
-                <span>
-                  {isAuthorizedCloudUser(googleUser)
-                    ? (googleUser?.isAnonymous
-                        ? 'Auto Cloud Sync Active (All PCs & Mobiles)'
-                        : `Cloud Sync Live (${googleUser?.email})`)
-                    : 'Connect Cloud Sync (PC ↔ Mobile)'}
-                </span>
-              </button>
-            </div>
           </form>
         </div>
       </div>
@@ -2224,10 +2200,13 @@ export default function App() {
       {invoiceModalSale && (
         <InvoiceModal
           sale={invoiceModalSale}
+          dueRecords={dueRecords}
           currentUser={currentUser.username}
           onClose={() => {
             setInvoiceModalSale(null);
-            setActiveTab('sales');
+            if (!dueLedgerOpen && !customerSalesOpen) {
+              setActiveTab('sales');
+            }
           }}
         />
       )}
@@ -2235,6 +2214,7 @@ export default function App() {
       {dueLedgerOpen && (
         <DueLedgerModal
           dueRecords={dueRecords}
+          sales={sales}
           customerSummaries={customerSummaries}
           dueTotals={dueTotals}
           currentUser={currentUser.username}
@@ -2250,6 +2230,7 @@ export default function App() {
             setLedgerPrintMonth(m || '');
             setLedgerPrintOpen(true);
           }}
+          onPrintInvoice={sale => setInvoiceModalSale(sale)}
           onSubmitPayment={handleSubmitPayment}
           showToast={showToast}
         />

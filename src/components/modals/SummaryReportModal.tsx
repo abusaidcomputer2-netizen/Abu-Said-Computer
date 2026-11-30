@@ -49,7 +49,7 @@ export const SummaryReportModal: React.FC<SummaryReportModalProps> = ({
   let sumGrand = 0;
 
   sales.forEach(s => {
-    const d = s.rawDate || s.date;
+    const d = (s.rawDate || s.date || '').slice(0, 10);
     if (!dateGroups[d]) {
       dateGroups[d] = {
         date: d,

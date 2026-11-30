@@ -73,7 +73,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
     try {
       const isStationery = normalizeCategory(category) === 'Stationery Products';
       const existingProd = editingId ? products.find(p => p.id === editingId) : null;
-      const safeStock = editingId ? (existingProd ? existingProd.stockQty : null) : (isStationery ? 0 : null);
+      const safeStock = isStationery
+        ? (editingId && existingProd && existingProd.stockQty !== null && existingProd.stockQty !== undefined ? existingProd.stockQty : 0)
+        : null;
 
       await onSubmitProduct({
         id: editingId,
@@ -272,7 +274,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
 
             <div className="sm:col-span-3">
-              <label className="block text-[11px] font-bold text-slate-400 mb-1">Cost Price (Tk )</label>
+              <label className="block text-[11px] font-bold text-slate-400 mb-1">Cost Price (Tk)</label>
               <input
                 type="number"
                 step="any"
@@ -285,7 +287,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
             </div>
 
             <div className="sm:col-span-3">
-              <label className="block text-[11px] font-bold text-emerald-400 mb-1">Selling Price (Tk ) *</label>
+              <label className="block text-[11px] font-bold text-emerald-400 mb-1">Selling Price (Tk) *</label>
               <input
                 type="number"
                 step="any"
