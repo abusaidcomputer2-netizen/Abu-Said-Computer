@@ -813,58 +813,77 @@ export default function App() {
     return true;
   });
 
+  // Active single-user scope (Staff login or Admin filtering by a specific Staff member)
+  const activeStaffFilter =
+    currentUser?.role === 'staff'
+      ? currentUser.username
+      : (filterStaff !== 'ALL' ? filterStaff : null);
+  const isSingleUserScope = Boolean(activeStaffFilter) || isMemoSearch;
+
   // Calculate stats based on active filtered sales
   let statPhotocopy = 0;
   let statOnline = 0;
   let statStationery = 0;
+  let statTotalSales = 0;
   let statCashCollection = 0;
   let statNewDue = 0;
   let statSalesPaid = 0;
 
   filteredSales.forEach(s => {
-    statNewDue += s.due || 0;
+    statTotalSales += Number(s.grandTotal) || 0;
+    statNewDue += Number(s.due) || 0;
     statSalesPaid += s.paid !== undefined && s.paid !== null
       ? Number(s.paid) || 0
-      : Math.max(0, (s.grandTotal || 0) - (s.due || 0));
-    const ratio = s.subtotal > 0 ? s.grandTotal / s.subtotal : 1.0;
+      : Math.max(0, (Number(s.grandTotal) || 0) - (Number(s.due) || 0));
 
     if (s.items && s.items.length > 0) {
+      const itemsSum = s.items.reduce(
+        (acc, it) => acc + (Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0)),
+        0
+      );
+      const ratio = itemsSum > 0 ? (Number(s.grandTotal) || 0) / itemsSum : 1.0;
       s.items.forEach(it => {
-        const cat = (it.category || s.category).toLowerCase();
-        const lineVal = (it.total || 0) * ratio;
+        const cat = (it.category || s.category || '').toLowerCase();
+        const lineBase = Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0);
+        const lineVal = lineBase * ratio;
         if (cat.includes('photocopy')) statPhotocopy += lineVal;
         else if (cat.includes('stationery')) statStationery += lineVal;
         else statOnline += lineVal;
       });
     } else {
-      const cat = s.category.toLowerCase();
-      if (cat.includes('photocopy')) statPhotocopy += s.grandTotal;
-      else if (cat.includes('stationery')) statStationery += s.grandTotal;
-      else statOnline += s.grandTotal;
+      const cat = (s.category || '').toLowerCase();
+      const val = Number(s.grandTotal) || 0;
+      if (cat.includes('photocopy')) statPhotocopy += val;
+      else if (cat.includes('stationery')) statStationery += val;
+      else statOnline += val;
     }
   });
 
-  // Dues paid in this filtered period
+  // Dues paid in this filtered period (only included in shop-wide All Staff view)
   let duePaidInPeriod = 0;
-  dueRecords.forEach(d => {
-    const dt = (d.date || '').slice(0, 10);
-    if (filterMonth && !dt.startsWith(filterMonth)) return;
-    if (filterStartDate && dt < filterStartDate) return;
-    if (filterEndDate && dt > filterEndDate) return;
-    duePaidInPeriod += d.paid || 0;
-  });
+  if (!isSingleUserScope) {
+    dueRecords.forEach(d => {
+      const dt = (d.date || '').slice(0, 10);
+      if (filterMonth && !dt.startsWith(filterMonth)) return;
+      if (filterStartDate && dt < filterStartDate) return;
+      if (filterEndDate && dt > filterEndDate) return;
+      duePaidInPeriod += Number(d.paid) || 0;
+    });
+  }
 
-  statCashCollection = statSalesPaid + duePaidInPeriod;
+  statCashCollection = isSingleUserScope ? statSalesPaid : (statSalesPaid + duePaidInPeriod);
 
-  // Expenses in filtered period
+  // Expenses in filtered period (shop-wide All Staff view)
   let filteredExpenseTotal = 0;
-  expenses.forEach(e => {
-    const dt = (e.date || '').slice(0, 10);
-    if (filterMonth && !dt.startsWith(filterMonth)) return;
-    if (filterStartDate && dt < filterStartDate) return;
-    if (filterEndDate && dt > filterEndDate) return;
-    filteredExpenseTotal += e.amount || 0;
-  });
+  if (!isSingleUserScope) {
+    expenses.forEach(e => {
+      const dt = (e.date || '').slice(0, 10);
+      if (filterMonth && !dt.startsWith(filterMonth)) return;
+      if (filterStartDate && dt < filterStartDate) return;
+      if (filterEndDate && dt > filterEndDate) return;
+      filteredExpenseTotal += Number(e.amount) || 0;
+    });
+  }
 
   const statBalance = statCashCollection - filteredExpenseTotal;
 
@@ -2125,18 +2144,20 @@ export default function App() {
         />
       ) : (
         <>
-          {/* Top 7 Stat Cards */}
+          {/* Top Stat Cards */}
           <StatsCards
             totals={{
               photocopy: statPhotocopy,
               online: statOnline,
               stationery: statStationery,
+              totalSales: statTotalSales,
               cashCollection: statCashCollection,
-              outstandingDue: (isMemoSearch || filterStaff !== 'ALL') ? statNewDue : dueTotals.netDue,
-              totalExpense: filteredExpenseTotal,
-              cashBalance: statBalance
+              outstandingDue: isSingleUserScope ? statNewDue : dueTotals.netDue,
+              totalExpense: isSingleUserScope ? undefined : filteredExpenseTotal,
+              cashBalance: isSingleUserScope ? undefined : statBalance
             }}
             isAdmin={currentUser.role === 'admin'}
+            filteredUserLabel={isSingleUserScope ? (activeStaffFilter || 'Memo') : null}
             onOpenDueLedger={() => {
               setActiveTab('due');
               setDueLedgerOpen(true);
@@ -2266,7 +2287,7 @@ export default function App() {
           startDate={filterStartDate}
           endDate={filterEndDate}
           month={filterMonth}
-          staff={filterStaff}
+          staff={activeStaffFilter || filterStaff}
           currentUser={currentUser.username}
           onClose={() => {
             setSummaryReportOpen(false);
