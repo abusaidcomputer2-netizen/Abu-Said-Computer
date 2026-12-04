@@ -182,7 +182,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     filteredSales.forEach(s => {
       if (s.items && s.items.length > 0) {
         s.items.forEach(it => {
-          cogs += (it.costPrice || 0) * (it.qty || 1);
+          cogs += (it.costPrice || 0) * (Number(it.qty) || 0);
         });
       }
     });
@@ -198,12 +198,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const itemMap: Record<string, { name: string; category: string; qty: number; revenue: number }> = {};
     filteredSales.forEach(s => {
       (s.items || []).forEach(it => {
-        const key = it.name.trim();
+        const key = (it.name || 'Item').trim();
         if (!itemMap[key]) {
           itemMap[key] = { name: key, category: it.category, qty: 0, revenue: 0 };
         }
-        itemMap[key].qty += (it.qty || 1);
-        itemMap[key].revenue += (it.total || it.price * it.qty);
+        itemMap[key].qty += (Number(it.qty) || 0);
+        itemMap[key].revenue += (it.total || (it.price || 0) * (Number(it.qty) || 0));
       });
     });
 
@@ -786,40 +786,44 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            {filteredSales.slice(0, 5).map((s, idx) => (
-              <div 
-                key={idx}
-                onClick={() => onPrintInvoice(s)}
-                className="p-2.5 bg-slate-950 hover:bg-slate-800/80 transition rounded-2xl border border-slate-800/70 flex items-center justify-between cursor-pointer group"
-                title="Click to preview/print invoice"
-              >
-                <div>
-                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span className="text-cyan-400 font-mono">#{s.invoiceNo}</span>
-                    <span className="truncate max-w-[120px]">{s.customer}</span>
+            {filteredSales.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500 font-medium">No invoices in this period</div>
+            ) : (
+              filteredSales.slice(0, 5).map((s, idx) => (
+                <div 
+                  key={s.id || idx}
+                  onClick={() => onPrintInvoice(s)}
+                  className="p-2.5 bg-slate-950 hover:bg-slate-800/80 transition rounded-2xl border border-slate-800/70 flex items-center justify-between cursor-pointer group"
+                  title="Click to preview/print invoice"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <span className="text-cyan-400 font-mono">#{s.invoiceNo}</span>
+                      <span className="truncate max-w-[120px]">{s.customer || 'Cash Customer'}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
+                      <Clock className="w-2.5 h-2.5" />
+                      <span>{(s.timestamp || s.date || '--').split(' ')[0]}</span>
+                      <span>•</span>
+                      <span>{s.user}</span>
+                    </div>
                   </div>
-                  <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
-                    <Clock className="w-2.5 h-2.5" />
-                    <span>{s.timestamp.split(' ')[0]}</span>
-                    <span>•</span>
-                    <span>{s.user}</span>
-                  </div>
-                </div>
 
-                <div className="text-right">
-                  <div className="text-xs font-black text-white group-hover:text-cyan-300">
-                    {formatCurrency(s.grandTotal)}
-                  </div>
-                  <div className="text-[10px]">
-                    {s.due > 0 ? (
-                      <span className="text-amber-400 font-bold">Due {formatCurrency(s.due)}</span>
-                    ) : (
-                      <span className="text-emerald-400 font-bold">Paid</span>
-                    )}
+                  <div className="text-right">
+                    <div className="text-xs font-black text-white group-hover:text-cyan-300">
+                      {formatCurrency(s.grandTotal)}
+                    </div>
+                    <div className="text-[10px]">
+                      {s.due > 0 ? (
+                        <span className="text-amber-400 font-bold">Due {formatCurrency(s.due)}</span>
+                      ) : (
+                        <span className="text-emerald-400 font-bold">Paid</span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

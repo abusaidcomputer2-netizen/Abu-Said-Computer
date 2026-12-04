@@ -882,6 +882,9 @@ export default function App() {
     if (!Array.isArray(payload.items) || payload.items.length === 0) {
       throw new Error('At least one item is required to create an invoice!');
     }
+    if (payload.items.some((it: any) => !(parseFloat(it.qty) > 0))) {
+      throw new Error('প্রতিটি প্রোডাক্টের কোয়ান্টিটি (Qty) অবশ্যই ০ এর বেশি হতে হবে!');
+    }
     if ((parseFloat(payload.paid) || 0) > (parseFloat(payload.grandTotal) || 0) + 0.01) {
       throw new Error(`পেইড টাকা মোট বিল (${formatCurrency(payload.grandTotal || 0)}) থেকে বেশি হতে পারবে না!`);
     }
@@ -999,7 +1002,8 @@ export default function App() {
       // Sync Due Ledger locally (no Memo # prefix in Description)
       let updatedDue = [...dueRecords];
       const dueId = `INV-${finalRecord.invoiceNo}`;
-      const existingIdx = updatedDue.findIndex(d => d.id === dueId || (d.desc || '').includes(`Memo #${finalRecord.invoiceNo}`));
+      const memoRegex = new RegExp(`Memo\\s*#${finalRecord.invoiceNo}\\b`, 'i');
+      const existingIdx = updatedDue.findIndex(d => d.id === dueId || memoRegex.test(d.desc || ''));
       const dueDesc = finalRecord.desc ? finalRecord.desc.trim() : (finalRecord.category || 'Sales Memo');
       let changedDueEntry: DueRecord | null = null;
 
@@ -1168,8 +1172,9 @@ export default function App() {
 
         const updatedSales = sales.filter(s => s.id !== saleId);
         let updatedDueEntry: DueRecord | null = null;
+        const delMemoRegex = new RegExp(`Memo\\s*#${target.invoiceNo}\\b`, 'i');
         const updatedDue = dueRecords.map(d => {
-          if (d.id === `INV-${target.invoiceNo}` || (d.desc || '').includes(`Memo #${target.invoiceNo}`)) {
+          if (d.id === `INV-${target.invoiceNo}` || delMemoRegex.test(d.desc || '')) {
             const prevDesc = d.desc || '';
             updatedDueEntry = {
               ...d,
@@ -1560,7 +1565,10 @@ export default function App() {
 
       const now = getBDNow();
       const expId = payload.id || Date.now();
-      const dateStr = payload.date || existingExp?.date || getLocalDateStr(now);
+      const isOldExp = Boolean(isEdit && existingExp && !isDateTodayOrYesterday(existingExp.date));
+      const dateStr = isOldExp
+        ? existingExp!.date
+        : (payload.date || existingExp?.date || getLocalDateStr(now));
       const newExp: ExpenseRecord = {
         rowId: existingExp?.rowId || expId,
         id: expId,
@@ -2317,7 +2325,9 @@ export default function App() {
           currentUser={currentUser.username}
           onClose={() => {
             setPaperUsageOpen(false);
-            setActiveTab('sales');
+            if (!purchaseOpen && !stockInventoryOpen) {
+              setActiveTab('sales');
+            }
           }}
           onSubmitPaperUsage={handleSubmitPaperUsage}
           showToast={showToast}
@@ -2390,8 +2400,8 @@ export default function App() {
           sales={sales}
           customers={customers}
           filterCustomer={customerSalesPrintCustomer}
-          startDate={customerSalesPrintStartDate || filterStartDate}
-          endDate={customerSalesPrintEndDate || filterEndDate}
+          startDate={customerSalesPrintStartDate}
+          endDate={customerSalesPrintEndDate}
           currentUser={currentUser.username}
           onClose={() => {
             setCustomerSalesPrintOpen(false);

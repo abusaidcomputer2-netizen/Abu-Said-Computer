@@ -19,7 +19,7 @@ export const PhotocopyPaperModal: React.FC<PhotocopyPaperModalProps> = ({
   showToast
 }) => {
   const [productName, setProductName] = useState('');
-  const [qty, setQty] = useState<number>(1);
+  const [qty, setQty] = useState<string>('1');
   const [date, setDate] = useState(() => getLocalDateStr());
   const [notes, setNotes] = useState('Paper usage for shop photocopy machine');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -38,8 +38,17 @@ export const PhotocopyPaperModal: React.FC<PhotocopyPaperModalProps> = ({
       showToast('Please select paper product!', 'warning');
       return;
     }
-    if (qty <= 0) {
-      showToast('Quantity must be at least 1!', 'warning');
+    const qtyNum = parseFloat(qty) || 0;
+    if (qtyNum <= 0) {
+      showToast('Quantity must be greater than 0!', 'warning');
+      return;
+    }
+    if (currentStock <= 0) {
+      showToast(`"${productName}" is out of stock (Stock: 0)!`, 'error');
+      return;
+    }
+    if (qtyNum > currentStock) {
+      showToast(`Insufficient stock for "${productName}" (Available: ${currentStock})!`, 'warning');
       return;
     }
 
@@ -47,7 +56,7 @@ export const PhotocopyPaperModal: React.FC<PhotocopyPaperModalProps> = ({
     try {
       await onSubmitPaperUsage({
         productName,
-        qty,
+        qty: qtyNum,
         unitCost: 0,
         totalCost: 0,
         date,
@@ -63,7 +72,7 @@ export const PhotocopyPaperModal: React.FC<PhotocopyPaperModalProps> = ({
   };
 
   return (
-    <div className="no-print print:hidden fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div className="no-print print:hidden fixed inset-0 z-[60] overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
       <div className="bg-slate-900 border border-blue-500/40 text-slate-100 w-full max-w-lg rounded-3xl p-5 sm:p-7 shadow-2xl space-y-4 my-4">
         {/* Header */}
         <div className="flex justify-between items-center border-b border-slate-800 pb-3">
@@ -113,11 +122,11 @@ export const PhotocopyPaperModal: React.FC<PhotocopyPaperModalProps> = ({
             </label>
             <input
               type="number"
-              min="1"
+              min="0"
               step="any"
               required
-              value={qty || ''}
-              onChange={e => setQty(parseFloat(e.target.value) || 1)}
+              value={qty}
+              onChange={e => setQty(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-3 py-2 text-sm text-white text-center font-black focus:outline-none font-tabular"
             />
           </div>

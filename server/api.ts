@@ -642,6 +642,9 @@ apiRouter.post('/sales', (req: Request, res: Response) => {
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ status: 'error', message: 'At least one item is required to create an invoice!' });
     }
+    if (items.some((it: any) => !(parseFloat(it.qty) > 0))) {
+      return res.status(400).json({ status: 'error', message: 'প্রতিটি প্রোডাক্টের কোয়ান্টিটি (Qty) অবশ্যই ০ এর বেশি হতে হবে!' });
+    }
 
     // Get next invoice number >= 4001
     const maxInvObj = queryOne('SELECT MAX(invoice_no) as m FROM sales');
@@ -866,6 +869,9 @@ apiRouter.put('/sales/:id', (req: Request, res: Response) => {
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ status: 'error', message: 'At least one item is required!' });
     }
+    if (items.some((it: any) => !(parseFloat(it.qty) > 0))) {
+      return res.status(400).json({ status: 'error', message: 'প্রতিটি প্রোডাক্টের কোয়ান্টিটি (Qty) অবশ্যই ০ এর বেশি হতে হবে!' });
+    }
 
     // Rules:
     // Today or Yesterday: Edited freely without conditions
@@ -1019,10 +1025,18 @@ apiRouter.put('/sales/:id', (req: Request, res: Response) => {
 
     // Sync Due Ledger
     const invNoStr = `INV-${existing.invoice_no}`;
-    const existingDue = queryOne<{ id: number; description: string }>(
-      'SELECT id, description FROM due_ledger WHERE entry_id = ? OR description LIKE ?',
-      [invNoStr, `%Memo #${existing.invoice_no}%`]
+    const invMemoRegex = new RegExp(`Memo\\s*#${existing.invoice_no}\\b`, 'i');
+    let existingDue = queryOne<{ id: number; description: string }>(
+      'SELECT id, description FROM due_ledger WHERE entry_id = ?',
+      [invNoStr]
     );
+    if (!existingDue) {
+      const candidates = queryAll<{ id: number; description: string }>(
+        'SELECT id, description FROM due_ledger WHERE description LIKE ?',
+        [`%#${existing.invoice_no}%`]
+      );
+      existingDue = candidates.find(c => invMemoRegex.test(c.description || '')) || null;
+    }
 
     if (dueVal > 0) {
       const dueDesc = cleanDesc || categorySummary;
@@ -1111,10 +1125,18 @@ apiRouter.delete('/sales/:id', (req: Request, res: Response) => {
     });
 
     // 2. Mark due ledger record cancelled (never delete for permanent audit history)
-    const dueRow = queryOne<{ id: number; description: string }>(
-      'SELECT id, description FROM due_ledger WHERE entry_id = ? OR description LIKE ?',
-      [`INV-${existing.invoice_no}`, `%Memo #${existing.invoice_no}%`]
+    const delMemoRegex = new RegExp(`Memo\\s*#${existing.invoice_no}\\b`, 'i');
+    let dueRow = queryOne<{ id: number; description: string }>(
+      'SELECT id, description FROM due_ledger WHERE entry_id = ?',
+      [`INV-${existing.invoice_no}`]
     );
+    if (!dueRow) {
+      const candidates = queryAll<{ id: number; description: string }>(
+        'SELECT id, description FROM due_ledger WHERE description LIKE ?',
+        [`%#${existing.invoice_no}%`]
+      );
+      dueRow = candidates.find(c => delMemoRegex.test(c.description || '')) || null;
+    }
     if (dueRow) {
       const prevDesc = dueRow.description || '';
       const nextDesc = prevDesc.includes('[Memo Deleted / Cancelled]') ? prevDesc : `${prevDesc} [Memo Deleted / Cancelled]`.trim();
@@ -1309,10 +1331,17 @@ apiRouter.post('/photocopy-paper', (req: Request, res: Response) => {
     const qVal = parseFloat(qty) || 0;
     if (qVal <= 0) return res.status(400).json({ status: 'error', message: 'Quantity must be greater than 0' });
 
-    // 1. Deduct stock from products inventory
-    const prod = queryOne('SELECT id, stock_qty FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))', [pName]);
+    // 1. Deduct stock from products inventory (with stock check)
+    const prod = queryOne('SELECT id, name, stock_qty FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))', [pName]);
     if (prod && prod.stock_qty !== null && prod.stock_qty !== undefined) {
-      const newStock = Math.max(0, (prod.stock_qty || 0) - qVal);
+      const available = prod.stock_qty || 0;
+      if (available <= 0) {
+        return res.status(400).json({ status: 'error', message: `"${prod.name}" is out of stock (Stock: 0)!` });
+      }
+      if (qVal > available) {
+        return res.status(400).json({ status: 'error', message: `Insufficient stock for "${prod.name}" (Available: ${available}, Requested: ${qVal})!` });
+      }
+      const newStock = Math.max(0, available - qVal);
       runSql('UPDATE products SET stock_qty = ? WHERE id = ?', [newStock, prod.id]);
     }
 
@@ -1433,9 +1462,10 @@ apiRouter.put('/expenses/:id', (req: Request, res: Response) => {
     }
 
     const cleanCategory = cleanExpenseCategory(category || 'Other Expenses');
+    const finalDate = isRecent ? (date || existing.date) : existing.date;
     runSql(`
       UPDATE expenses SET category = ?, description = ?, amount = ?, date = ? WHERE id = ?
-    `, [cleanCategory, description ? description.trim() : '', amt, date || existing.date, id]);
+    `, [cleanCategory, description ? description.trim() : '', amt, finalDate, id]);
 
     saveDatabase();
     return res.json({ status: 'success', message: 'Expense updated successfully' });

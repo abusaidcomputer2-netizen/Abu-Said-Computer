@@ -85,12 +85,12 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
     );
   };
 
-  const updateItemQty = (idx: number, qty: number) => {
-    const safeQty = Math.max(1, qty);
+  const updateItemQty = (idx: number, rawVal: string) => {
+    const parsed = rawVal.trim() === '' ? 0 : Math.max(0, parseFloat(rawVal) || 0);
     setItems(prev =>
       prev.map((item, i) =>
         i === idx
-          ? { ...item, qty: safeQty, totalCost: Math.round(item.unitCost * safeQty) }
+          ? { ...item, qty: parsed, totalCost: Math.round(item.unitCost * parsed) }
           : item
       )
     );
@@ -118,6 +118,10 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
       const finalName = it.product === '__custom__' ? it.customProduct.trim() : it.product.trim();
       if (!finalName) {
         showToast('Please select or specify all product names!', 'warning');
+        return;
+      }
+      if (!(it.qty > 0)) {
+        showToast(`Please enter quantity for "${finalName}"!`, 'warning');
         return;
       }
       formattedItems.push({
@@ -343,10 +347,10 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
                   <div className="sm:col-span-2">
                     <input
                       type="number"
-                      min="1"
+                      min="0"
                       step="any"
                       value={it.qty || ''}
-                      onChange={e => updateItemQty(idx, parseFloat(e.target.value) || 1)}
+                      onChange={e => updateItemQty(idx, e.target.value)}
                       placeholder="Qty"
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-center text-white font-black font-tabular"
                     />

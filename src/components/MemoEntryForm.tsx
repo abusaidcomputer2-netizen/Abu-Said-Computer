@@ -40,7 +40,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
     itemNote?: string;
     price: number;
     costPrice: number;
-    qty: number;
+    qty: string;
     total: number;
     stockAvailable: number;
   }>>([
@@ -51,7 +51,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
       itemNote: '',
       price: 0,
       costPrice: 0,
-      qty: 1,
+      qty: '',
       total: 0,
       stockAvailable: 999999
     }
@@ -117,7 +117,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
               itemNote: note,
               price: it.price,
               costPrice: it.costPrice || matched?.costPrice || 0,
-              qty: it.qty,
+              qty: it.qty > 0 ? String(it.qty) : '',
               total: it.total,
               stockAvailable: matched?.stockQty !== null && matched?.stockQty !== undefined ? matched.stockQty + origQty : 999999
             };
@@ -145,7 +145,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
         itemNote: '',
         price: 0,
         costPrice: 0,
-        qty: 1,
+        qty: '',
         total: 0,
         stockAvailable: 999999
       }
@@ -198,7 +198,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
         itemNote: '',
         price: 0,
         costPrice: 0,
-        qty: 1,
+        qty: '',
         total: 0,
         stockAvailable: 999999
       }
@@ -214,103 +214,150 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
   };
 
   const updateItemCategory = (idx: number, category: Category) => {
-    setItems(prev => {
-      const copy = [...prev];
-      copy[idx].category = category;
-      copy[idx].name = '';
-      copy[idx].customName = '';
-      copy[idx].itemNote = '';
-      copy[idx].price = 0;
-      copy[idx].costPrice = 0;
-      copy[idx].total = 0;
-      copy[idx].stockAvailable = 999999;
-      return copy;
-    });
+    setItems(prev =>
+      prev.map((item, i) =>
+        i === idx
+          ? {
+              ...item,
+              category,
+              name: '',
+              customName: '',
+              itemNote: '',
+              price: 0,
+              costPrice: 0,
+              qty: '',
+              total: 0,
+              stockAvailable: 999999
+            }
+          : item
+      )
+    );
   };
 
   const updateItemProduct = (idx: number, prodName: string) => {
     setItems(prev => {
-      const copy = [...prev];
-      const item = copy[idx];
-      item.itemNote = '';
+      const current = prev[idx];
+      if (!current) return prev;
 
       if (prodName === '__custom__') {
-        item.name = '__custom__';
-        item.price = 0;
-        item.costPrice = 0;
-        item.total = 0;
-        item.stockAvailable = 999999;
-      } else {
-        const prod = products.find(p => p.name === prodName);
-        if (prod) {
-          const isStationery = normalizeCategory(item.category) === 'Stationery Products';
-          const effectiveStock = isStationery
-            ? getEffectiveStock(prod.name, 0)
-            : (prod.stockQty !== null && prod.stockQty !== undefined ? prod.stockQty : 999999);
-          if (isStationery && effectiveStock <= 0) {
-            showToast(`"${prod.name}" is out of stock (Stock: 0)! Cannot create memo.`, 'error');
-            return prev;
-          }
-          item.name = prod.name;
-          item.price = prod.price;
-          item.costPrice = prod.costPrice || 0;
-          item.stockAvailable = effectiveStock;
-          item.total = Math.round(prod.price * item.qty);
-        } else {
-          item.name = prodName;
-        }
+        return prev.map((item, i) =>
+          i === idx
+            ? {
+                ...item,
+                name: '__custom__',
+                itemNote: '',
+                price: 0,
+                costPrice: 0,
+                total: 0,
+                stockAvailable: 999999
+              }
+            : item
+        );
       }
-      return copy;
+
+      const prod = products.find(p => p.name === prodName);
+      if (prod) {
+        const isStationery = normalizeCategory(current.category) === 'Stationery Products';
+        const effectiveStock = isStationery
+          ? getEffectiveStock(prod.name, 0)
+          : (prod.stockQty !== null && prod.stockQty !== undefined ? prod.stockQty : 999999);
+        if (isStationery && effectiveStock <= 0) {
+          showToast(`"${prod.name}" is out of stock (Stock: 0)! Cannot create memo.`, 'error');
+          return prev;
+        }
+        const numericQty = parseFloat(current.qty) || 0;
+        const safeQty =
+          isStationery && effectiveStock < 999999 && numericQty > effectiveStock
+            ? effectiveStock
+            : numericQty;
+        return prev.map((item, i) =>
+          i === idx
+            ? {
+                ...item,
+                name: prod.name,
+                itemNote: '',
+                price: prod.price,
+                costPrice: prod.costPrice || 0,
+                qty: safeQty > 0 ? String(safeQty) : item.qty,
+                stockAvailable: effectiveStock,
+                total: Math.round(prod.price * safeQty)
+              }
+            : item
+        );
+      }
+
+      return prev.map((item, i) =>
+        i === idx
+          ? { ...item, name: prodName, itemNote: '', price: 0, costPrice: 0, total: 0, stockAvailable: 999999 }
+          : item
+      );
     });
   };
 
   const updateItemPrice = (idx: number, price: number) => {
-    setItems(prev => {
-      const copy = [...prev];
-      copy[idx].price = price;
-      copy[idx].total = Math.round(price * copy[idx].qty);
-      return copy;
-    });
+    const safePrice = Math.max(0, price);
+    setItems(prev =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const numericQty = parseFloat(item.qty) || 0;
+        return {
+          ...item,
+          price: safePrice,
+          total: Math.round(safePrice * numericQty)
+        };
+      })
+    );
   };
 
-  const updateItemQty = (idx: number, qty: number) => {
+  const updateItemQty = (idx: number, rawVal: string) => {
     setItems(prev => {
-      const copy = [...prev];
-      const it = copy[idx];
-      let validQty = Math.max(1, qty);
+      const it = prev[idx];
+      if (!it) return prev;
+
+      const trimmed = rawVal.trim();
+      if (trimmed === '') {
+        return prev.map((item, i) => (i === idx ? { ...item, qty: '', total: 0 } : item));
+      }
+
+      const parsed = parseFloat(trimmed);
+      if (isNaN(parsed) || parsed < 0) {
+        return prev.map((item, i) => (i === idx ? { ...item, qty: '', total: 0 } : item));
+      }
+
+      let finalQtyStr = rawVal;
+      let numericQty = parsed;
 
       const isStationery = normalizeCategory(it.category) === 'Stationery Products';
-      if (isStationery) {
+      if (isStationery && numericQty > 0) {
         if (it.stockAvailable <= 0) {
           showToast(`"${it.name}" is out of stock (Stock: 0)! Cannot create memo.`, 'error');
           return prev;
         }
-        if (it.stockAvailable < 999999 && validQty > it.stockAvailable) {
+        if (it.stockAvailable < 999999 && numericQty > it.stockAvailable) {
           showToast(`"${it.name}" maximum available stock is ${it.stockAvailable} units!`, 'warning');
-          validQty = it.stockAvailable;
+          numericQty = it.stockAvailable;
+          finalQtyStr = String(it.stockAvailable);
         }
       }
 
-      it.qty = validQty;
-      it.total = Math.round(it.price * validQty);
-      return copy;
+      return prev.map((item, i) =>
+        i === idx
+          ? {
+              ...item,
+              qty: finalQtyStr,
+              total: Math.round(item.price * numericQty)
+            }
+          : item
+      );
     });
   };
 
   const updateItemCustomName = (idx: number, customName: string) => {
-    setItems(prev => {
-      const copy = [...prev];
-      copy[idx].customName = customName;
-      return copy;
-    });
+    setItems(prev => prev.map((item, i) => (i === idx ? { ...item, customName } : item)));
   };
 
   const updateItemNote = (idx: number, note: string) => {
-    setItems(prev => {
-      const copy = [...prev];
-      copy[idx].itemNote = note;
-      return copy;
-    });
+    setItems(prev => prev.map((item, i) => (i === idx ? { ...item, itemNote: note } : item)));
   };
 
   // Calculations
@@ -331,7 +378,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
       const prodName = (it.name === '__custom__' ? it.customName : it.name).trim();
       if (!prodName) continue;
       const key = prodName.toLowerCase();
-      requestedTotals[key] = (requestedTotals[key] || 0) + (it.qty || 1);
+      requestedTotals[key] = (requestedTotals[key] || 0) + (parseFloat(it.qty) || 0);
       const effectiveStock = getEffectiveStock(prodName, it.stockAvailable);
       if (effectiveStock <= 0 || requestedTotals[key] > effectiveStock) return true;
     }
@@ -369,10 +416,16 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
         return;
       }
 
+      const qtyNum = parseFloat(it.qty) || 0;
+      if (qtyNum <= 0) {
+        showToast(`"${finalName}" এর কোয়ান্টিটি (Qty) লিখুন!`, 'warning');
+        return;
+      }
+
       const isStationery = normalizeCategory(it.category) === 'Stationery Products';
       if (isStationery) {
         const key = finalName.trim().toLowerCase();
-        requestedTotals[key] = (requestedTotals[key] || 0) + (it.qty || 1);
+        requestedTotals[key] = (requestedTotals[key] || 0) + qtyNum;
         const effectiveStock = getEffectiveStock(finalName, it.stockAvailable);
         if (effectiveStock <= 0) {
           showToast(`"${finalName}" is out of stock (Stock: 0)! Cannot create memo.`, 'error');
@@ -389,8 +442,8 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
         name: finalName,
         price: it.price,
         costPrice: it.costPrice,
-        qty: it.qty,
-        total: it.total
+        qty: qtyNum,
+        total: Math.round(it.price * qtyNum)
       });
     }
 
@@ -480,35 +533,53 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
     const phoneTrimmed = (customerPhone || '').trim();
     if (!nameTrimmed && !phoneTrimmed) return 0;
 
+    let rawDue = 0;
+
     // 1. Prefer exact phone match if phone is entered
     if (phoneTrimmed) {
       const byPhoneSummary = customerSummaries.find(cs => cs.phone && cs.phone.trim() === phoneTrimmed);
-      if (byPhoneSummary) return byPhoneSummary.netBalance || 0;
+      if (byPhoneSummary) rawDue = byPhoneSummary.netBalance || 0;
     }
 
     // 2. Match directly against customerSummaries by name (respecting phone if provided)
-    const summary = customerSummaries.find(cs => {
-      if (!nameTrimmed || cs.name.toLowerCase() !== nameTrimmed) return false;
-      if (phoneTrimmed && cs.phone && cs.phone.trim() !== phoneTrimmed) return false;
-      return true;
-    });
-    if (summary) return summary.netBalance || 0;
-
-    // 3. Match via customer directory
-    const matchedCustomer = (phoneTrimmed
-      ? customers.find(c => c.phone && c.phone.trim() === phoneTrimmed)
-      : null)
-      || customers.find(c => nameTrimmed && c.name.toLowerCase() === nameTrimmed);
-
-    if (matchedCustomer) {
-      const fallbackSummary = customerSummaries.find(cs =>
-        (matchedCustomer.phone && cs.phone && cs.phone.trim() === matchedCustomer.phone.trim()) ||
-        (cs.name.toLowerCase() === matchedCustomer.name.toLowerCase() && (!matchedCustomer.phone || !cs.phone))
-      );
-      if (fallbackSummary) return fallbackSummary.netBalance || 0;
+    if (rawDue === 0) {
+      const summary = customerSummaries.find(cs => {
+        if (!nameTrimmed || cs.name.toLowerCase() !== nameTrimmed) return false;
+        if (phoneTrimmed && cs.phone && cs.phone.trim() !== phoneTrimmed) return false;
+        return true;
+      });
+      if (summary) rawDue = summary.netBalance || 0;
     }
 
-    return 0;
+    // 3. Match via customer directory
+    if (rawDue === 0) {
+      const matchedCustomer = (phoneTrimmed
+        ? customers.find(c => c.phone && c.phone.trim() === phoneTrimmed)
+        : null)
+        || customers.find(c => nameTrimmed && c.name.toLowerCase() === nameTrimmed);
+
+      if (matchedCustomer) {
+        const fallbackSummary = customerSummaries.find(cs =>
+          (matchedCustomer.phone && cs.phone && cs.phone.trim() === matchedCustomer.phone.trim()) ||
+          (cs.name.toLowerCase() === matchedCustomer.name.toLowerCase() && (!matchedCustomer.phone || !cs.phone))
+        );
+        if (fallbackSummary) rawDue = fallbackSummary.netBalance || 0;
+      }
+    }
+
+    // Exclude currently edited memo's due so it isn't double-counted as "Previous Due"
+    if (editingSale && (editingSale.due || 0) > 0) {
+      const editName = (editingSale.customer || '').trim().toLowerCase();
+      const editPhone = (editingSale.phone || '').trim();
+      const sameCust =
+        (phoneTrimmed && editPhone && phoneTrimmed === editPhone) ||
+        (nameTrimmed && editName === nameTrimmed);
+      if (sameCust) {
+        rawDue = Math.max(0, rawDue - (editingSale.due || 0));
+      }
+    }
+
+    return rawDue;
   })();
 
   return (
@@ -733,11 +804,11 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
                     <span className="text-slate-500 font-bold">×</span>
                     <input
                       type="number"
-                      min="1"
+                      min="0"
                       step="any"
-                      placeholder="Qty"
-                      value={it.qty || 1}
-                      onChange={e => updateItemQty(idx, parseFloat(e.target.value) || 1)}
+                      placeholder="0"
+                      value={it.qty}
+                      onChange={e => updateItemQty(idx, e.target.value)}
                       className="w-12 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-center text-white font-bold font-tabular"
                     />
                     <span className="flex-grow text-right text-xs font-black text-emerald-400 font-tabular">
@@ -792,7 +863,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
               disabled={isOldMemoEdit}
               readOnly={isOldMemoEdit}
               value={discount || ''}
-              onChange={e => setDiscount(parseFloat(e.target.value) || 0)}
+              onChange={e => setDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
               className={`w-24 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1 text-right text-amber-400 font-black text-sm sm:text-base focus:outline-none focus:border-blue-500 font-tabular ${
                 isOldMemoEdit ? 'opacity-60 cursor-not-allowed' : ''
               }`}
