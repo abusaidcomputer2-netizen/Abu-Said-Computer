@@ -72,11 +72,16 @@ export const SummaryReportModal: React.FC<SummaryReportModalProps> = ({
     sumDue += s.due || 0;
     sumGrand += s.grandTotal;
 
-    const ratio = s.subtotal > 0 ? s.grandTotal / s.subtotal : 1.0;
     if (s.items && s.items.length > 0) {
+      const itemsSum = s.items.reduce(
+        (acc, it) => acc + (Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0)),
+        0
+      );
+      const ratio = itemsSum > 0 ? (Number(s.grandTotal) || 0) / itemsSum : 1.0;
       s.items.forEach(it => {
         const cat = (it.category || s.category).toLowerCase();
-        const lineTotal = (it.total || 0) * ratio;
+        const lineBase = Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0);
+        const lineTotal = lineBase * ratio;
         if (cat.includes('photocopy')) {
           dateGroups[d].photocopy += lineTotal;
           sumPhotocopy += lineTotal;

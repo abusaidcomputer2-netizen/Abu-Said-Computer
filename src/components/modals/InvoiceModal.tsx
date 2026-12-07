@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { X, Printer, Building2 } from 'lucide-react';
 import { DueRecord, SaleRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, generateBarcodeSvg } from '../../utils/helpers';
+import { formatCurrency, formatRate, formatDateDisplay, formatInvoicePrintTimestamp, generateBarcodeSvg, getSalePaidAmount } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface InvoiceModalProps {
@@ -195,13 +195,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, dueRecords = [
                         {it.name}
                       </td>
                       <td className="py-2.5 px-3 text-right border-r border-slate-200 font-bold font-tabular text-slate-800 text-sm">
-                        {formatCurrency(it.price)}
+                        {formatRate(it.price)}
                       </td>
                       <td className="py-2.5 px-3 text-center border-r border-slate-200 font-black font-tabular text-slate-900 text-sm">
                         {it.qty}
                       </td>
                       <td className="py-2.5 px-4 text-right font-black font-tabular text-slate-950 text-sm">
-                        {formatCurrency(it.total)}
+                        {formatCurrency(it.total || (Number(it.price) || 0) * (Number(it.qty) || 0))}
                       </td>
                     </tr>
                   ))}
@@ -240,7 +240,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, dueRecords = [
                           Paid Amount:
                         </td>
                         <td className="py-2 px-4 text-right font-black text-emerald-900 font-tabular text-sm sm:text-base">
-                          {formatCurrency(sale.paid)}
+                          {formatCurrency(getSalePaidAmount(sale))}
                         </td>
                       </tr>
                       <tr className="bg-rose-50 text-rose-950 border-b border-rose-200">

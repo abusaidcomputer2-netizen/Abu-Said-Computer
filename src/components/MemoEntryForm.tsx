@@ -362,7 +362,8 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
 
   // Calculations
   const subtotal = items.reduce((sum, it) => sum + (it.total || 0), 0);
-  const grandTotal = Math.max(0, Math.round(subtotal - discount));
+  const effectiveDiscount = Math.min(subtotal, Math.max(0, discount));
+  const grandTotal = Math.max(0, Math.round(subtotal - effectiveDiscount));
   const paidVal = isPaidAuto ? grandTotal : (paid === '' ? 0 : parseFloat(paid) || 0);
   const dueVal = Math.max(0, Math.round(grandTotal - paidVal));
   const isPaidExceedingTotal = paidVal > grandTotal + 0.001;
@@ -514,7 +515,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
         address: finalAddress,
         desc: workDesc.trim(),
         subtotal,
-        discount,
+        discount: effectiveDiscount,
         grandTotal,
         paid: paidVal,
         due: dueVal,
@@ -705,7 +706,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
                   <select
                     value={it.category}
                     onChange={e => updateItemCategory(idx, e.target.value as Category)}
-                    className="sm:col-span-4 bg-slate-950 border border-slate-700 text-xs text-white rounded-lg px-2 py-1.5 font-semibold focus:outline-none focus:border-blue-500"
+                    className="sm:col-span-3 bg-slate-950 border border-slate-700 text-xs text-white rounded-lg px-2 py-1.5 font-semibold focus:outline-none focus:border-blue-500"
                   >
                     <option value="Photocopy">Photocopy</option>
                     <option value="Online Application">Online Application</option>
@@ -791,7 +792,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
                   </div>
 
                   {/* Rate, Qty, Total & Remove */}
-                  <div className="sm:col-span-4 flex items-center gap-1.5">
+                  <div className="sm:col-span-5 flex items-center gap-1.5">
                     <input
                       type="number"
                       min="0"
@@ -799,7 +800,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
                       placeholder="Rate"
                       value={it.price || ''}
                       onChange={e => updateItemPrice(idx, parseFloat(e.target.value) || 0)}
-                      className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-right text-white font-bold font-tabular"
+                      className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs text-right text-white font-bold font-tabular [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
                     <span className="text-slate-500 font-bold">×</span>
                     <input
@@ -809,9 +810,9 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
                       placeholder="0"
                       value={it.qty}
                       onChange={e => updateItemQty(idx, e.target.value)}
-                      className="w-12 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-center text-white font-bold font-tabular"
+                      className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs text-center text-white font-bold font-tabular [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
-                    <span className="flex-grow text-right text-xs font-black text-emerald-400 font-tabular">
+                    <span className="flex-grow min-w-[44px] text-right text-xs font-black text-emerald-400 font-tabular">
                       {formatCurrency(it.total)}
                     </span>
                     <button
@@ -862,8 +863,8 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
               step="any"
               disabled={isOldMemoEdit}
               readOnly={isOldMemoEdit}
-              value={discount || ''}
-              onChange={e => setDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
+              value={effectiveDiscount || ''}
+              onChange={e => setDiscount(Math.min(subtotal, Math.max(0, parseFloat(e.target.value) || 0)))}
               className={`w-24 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1 text-right text-amber-400 font-black text-sm sm:text-base focus:outline-none focus:border-blue-500 font-tabular ${
                 isOldMemoEdit ? 'opacity-60 cursor-not-allowed' : ''
               }`}

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, BookMarked, Printer, HandCoins, Check, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { CustomerDueSummary, DueRecord, SaleRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, getLocalDateStr, cleanDueDescription } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, getLocalDateStr, cleanDueDescription, isDateFuture } from '../../utils/helpers';
 
 interface DueLedgerModalProps {
   dueRecords: DueRecord[];
@@ -64,9 +64,9 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
       if (!matchName && !matchPhone && !matchDesc && !matchId) return false;
     }
     const dt = (r.date || '').slice(0, 10);
-    if (filterMonth && dt && !dt.startsWith(filterMonth)) return false;
-    if (filterStartDate && dt && dt < filterStartDate) return false;
-    if (filterEndDate && dt && dt > filterEndDate) return false;
+    if (filterMonth && (!dt || !dt.startsWith(filterMonth))) return false;
+    if (filterStartDate && (!dt || dt < filterStartDate)) return false;
+    if (filterEndDate && (!dt || dt > filterEndDate)) return false;
     return true;
   });
 
@@ -147,6 +147,13 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
     onOpenLedgerPrint(`${r.customer}::${r.phone || ''}`, filterStartDate, filterEndDate, filterMonth);
   };
 
+  const selectedPaymentSummary = paymentCustomer
+    ? customerSummaries.find(c =>
+        c.name.toLowerCase() === paymentCustomer.toLowerCase() &&
+        (!paymentPhone || !c.phone || c.phone.trim() === paymentPhone.trim())
+      )
+    : null;
+
   const handlePaymentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const amt = parseFloat(paymentAmount) || 0;
@@ -156,6 +163,17 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
     }
     if (amt <= 0) {
       showToast('Please enter a valid payment amount!', 'warning');
+      return;
+    }
+    if (selectedPaymentSummary && amt > selectedPaymentSummary.netBalance + 0.01) {
+      showToast(
+        `পেমেন্ট টাকা (${formatCurrency(amt)}) কাস্টমারের মোট বাকি (${formatCurrency(selectedPaymentSummary.netBalance)}) থেকে বেশি হতে পারবে না!`,
+        'error'
+      );
+      return;
+    }
+    if (isDateFuture(paymentDate)) {
+      showToast('ভবিষ্যতের তারিখে পেমেন্ট এন্ট্রি দেওয়া যাবে না! আজ অথবা পূর্বের তারিখ দিন।', 'warning');
       return;
     }
 
@@ -445,6 +463,7 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
                 type="number"
                 step="any"
                 min="1"
+                max={selectedPaymentSummary ? Math.round(selectedPaymentSummary.netBalance * 100) / 100 : undefined}
                 required
                 value={paymentAmount}
                 onChange={e => setPaymentAmount(e.target.value)}
@@ -458,6 +477,7 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
               <input
                 type="date"
                 required
+                max={getLocalDateStr()}
                 value={paymentDate}
                 onChange={e => setPaymentDate(e.target.value)}
                 className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-white font-semibold focus:outline-none"

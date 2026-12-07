@@ -30,7 +30,7 @@ import {
   Award
 } from 'lucide-react';
 import { SaleRecord, DueRecord, ExpenseRecord, Product, CustomerDueSummary } from '../types';
-import { formatCurrency, normalizeCategory, getLocalDateStr, getBDNow } from '../utils/helpers';
+import { formatCurrency, normalizeCategory, getLocalDateStr, getBDNow, getSalePaidAmount } from '../utils/helpers';
 
 interface DashboardViewProps {
   sales: SaleRecord[];
@@ -117,7 +117,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Aggregate high-level KPIs
   const totalBilled = useMemo(() => filteredSales.reduce((acc, s) => acc + (s.grandTotal || 0), 0), [filteredSales]);
-  const totalCashPaid = useMemo(() => filteredSales.reduce((acc, s) => acc + (s.paid || 0), 0), [filteredSales]);
+  const totalCashPaid = useMemo(() => filteredSales.reduce((acc, s) => acc + getSalePaidAmount(s), 0), [filteredSales]);
   const totalDueGenerated = useMemo(() => filteredSales.reduce((acc, s) => acc + (s.due || 0), 0), [filteredSales]);
   const totalExpenseVal = useMemo(() => filteredExpenses.reduce((acc, e) => acc + (e.amount || 0), 0), [filteredExpenses]);
   const invoiceCount = filteredSales.length;
@@ -148,20 +148,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     let stationery = 0;
 
     filteredSales.forEach(s => {
-      const ratio = s.subtotal > 0 ? s.grandTotal / s.subtotal : 1.0;
       if (s.items && s.items.length > 0) {
+        const itemsSum = s.items.reduce(
+          (acc, it) => acc + (Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0)),
+          0
+        );
+        const ratio = itemsSum > 0 ? (Number(s.grandTotal) || 0) / itemsSum : 1.0;
         s.items.forEach(it => {
-          const cat = normalizeCategory(it.category);
-          const val = (it.total || (it.price * it.qty)) * ratio;
+          const cat = normalizeCategory(it.category || s.category);
+          const lineBase = Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0);
+          const val = lineBase * ratio;
           if (cat === 'Photocopy') photocopy += val;
           else if (cat === 'Online Application') online += val;
           else stationery += val;
         });
       } else {
         const cat = normalizeCategory(s.category);
-        if (cat === 'Photocopy') photocopy += s.grandTotal;
-        else if (cat === 'Online Application') online += s.grandTotal;
-        else stationery += s.grandTotal;
+        const val = Number(s.grandTotal) || 0;
+        if (cat === 'Photocopy') photocopy += val;
+        else if (cat === 'Online Application') online += val;
+        else stationery += val;
       }
     });
 
@@ -197,13 +203,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const topProducts = useMemo(() => {
     const itemMap: Record<string, { name: string; category: string; qty: number; revenue: number }> = {};
     filteredSales.forEach(s => {
-      (s.items || []).forEach(it => {
+      const items = s.items || [];
+      const itemsSum = items.reduce(
+        (acc, it) => acc + (Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0)),
+        0
+      );
+      const ratio = itemsSum > 0 ? (Number(s.grandTotal) || 0) / itemsSum : 1.0;
+      items.forEach(it => {
         const key = (it.name || 'Item').trim();
         if (!itemMap[key]) {
           itemMap[key] = { name: key, category: it.category, qty: 0, revenue: 0 };
         }
         itemMap[key].qty += (Number(it.qty) || 0);
-        itemMap[key].revenue += (it.total || (it.price || 0) * (Number(it.qty) || 0));
+        const lineBase = Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0);
+        itemMap[key].revenue += lineBase * ratio;
       });
     });
 
@@ -222,7 +235,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
       staffMap[u].count += 1;
       staffMap[u].billed += s.grandTotal;
-      staffMap[u].paid += s.paid;
+      staffMap[u].paid += getSalePaidAmount(s);
     });
     return Object.values(staffMap).sort((a, b) => b.billed - a.billed);
   }, [filteredSales]);
@@ -246,7 +259,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (dayMap[d]) {
         dayMap[d].revenue += s.grandTotal;
         dayMap[d].count += 1;
-        dayMap[d].paid += s.paid;
+        dayMap[d].paid += getSalePaidAmount(s);
       }
     });
 

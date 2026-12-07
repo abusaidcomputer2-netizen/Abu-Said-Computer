@@ -75,7 +75,7 @@ import {
   dispatchClientAutoBackup,
   ShopSnapshotPayload
 } from './services/cloudSync';
-import { normalizeCategory, recalculateDueSummaries, getLocalDateStr, getBDNow, isDateTodayOrYesterday, formatCurrency } from './utils/helpers';
+import { normalizeCategory, recalculateDueSummaries, getLocalDateStr, getBDNow, isDateTodayOrYesterday, isDateFuture, formatCurrency, getSalePaidAmount } from './utils/helpers';
 import { 
   FALLBACK_USERS, 
   FALLBACK_PRODUCTS, 
@@ -832,9 +832,7 @@ export default function App() {
   filteredSales.forEach(s => {
     statTotalSales += Number(s.grandTotal) || 0;
     statNewDue += Number(s.due) || 0;
-    statSalesPaid += s.paid !== undefined && s.paid !== null
-      ? Number(s.paid) || 0
-      : Math.max(0, (Number(s.grandTotal) || 0) - (Number(s.due) || 0));
+    statSalesPaid += getSalePaidAmount(s);
 
     if (s.items && s.items.length > 0) {
       const itemsSum = s.items.reduce(
@@ -1264,6 +1262,19 @@ export default function App() {
     if (backendUnavailable) {
       const now = getBDNow();
       const dateStr = payload.date || getLocalDateStr(now);
+      if (isDateFuture(dateStr)) {
+        throw new Error('ভবিষ্যতের তারিখে পেমেন্ট এন্ট্রি দেওয়া যাবে না! আজ অথবা পূর্বের তারিখ দিন।');
+      }
+      const payAmt = parseFloat(payload.amount) || 0;
+      const custTrim = (payload.customer || '').trim().toLowerCase();
+      const phoneNorm = (payload.phone || '').trim().replace(/[\s\-\(\)]/g, '');
+      const activeSummary = customerSummaries.find(c =>
+        c.name.trim().toLowerCase() === custTrim &&
+        (!phoneNorm || !c.phone || c.phone.replace(/[\s\-\(\)]/g, '') === phoneNorm)
+      );
+      if (activeSummary && payAmt > activeSummary.netBalance + 0.01) {
+        throw new Error(`পেমেন্ট টাকা (${formatCurrency(payAmt)}) কাস্টমারের মোট বাকি (${formatCurrency(activeSummary.netBalance)}) থেকে বেশি হতে পারবে না!`);
+      }
       const newDueRec: DueRecord = {
         rowId: Date.now(),
         id: `PAY-${Date.now()}`,
@@ -1274,7 +1285,7 @@ export default function App() {
         type: 'Payment Received',
         desc: (payload.desc || 'Cash / bKash Payment').trim(),
         due: 0,
-        paid: parseFloat(payload.amount) || 0,
+        paid: payAmt,
         user: payload.user || currentUser?.username || 'Staff',
         timestamp: `${dateStr} ${now.toTimeString().split(' ')[0]}`
       };
@@ -1588,6 +1599,9 @@ export default function App() {
       const dateStr = isOldExp
         ? existingExp!.date
         : (payload.date || existingExp?.date || getLocalDateStr(now));
+      if (!isOldExp && isDateFuture(dateStr)) {
+        throw new Error('ভবিষ্যতের তারিখে খরচ এন্ট্রি করা যাবে না! আজ অথবা পূর্বের তারিখ দিন।');
+      }
       const newExp: ExpenseRecord = {
         rowId: existingExp?.rowId || expId,
         id: expId,
@@ -1667,7 +1681,7 @@ export default function App() {
     }
 
     if (backendUnavailable) {
-      if (!isDateTodayOrYesterday(payload.date)) {
+      if (!isDateTodayOrYesterday(payload.date) || isDateFuture(payload.date)) {
         throw new Error('পুরাতন দিনের ক্যাশ ক্লোজিং পরিবর্তন করা যাবে না! শুধুমাত্র আজ অথবা গতকালের ক্যাশ ক্লোজিং সেভ করা যাবে।');
       }
       const newRec: CashClosingRecord = {

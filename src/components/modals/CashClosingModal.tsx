@@ -18,7 +18,7 @@ import {
   Eye
 } from 'lucide-react';
 import { CashClosingRecord, SaleRecord, ExpenseRecord, DueRecord, DenominationCounts } from '../../types';
-import { formatCurrency, getLocalDateStr, getBDNow } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, getLocalDateStr, getBDNow, getSalePaidAmount } from '../../utils/helpers';
 
 interface CashClosingModalProps {
   cashClosings: CashClosingRecord[];
@@ -82,10 +82,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
   }, [sales, closingDate]);
 
   const liveSalesInflow = useMemo(() => {
-    return dateSales.reduce(
-      (sum, s) => sum + (s.paid !== undefined && s.paid !== null ? Number(s.paid) || 0 : Math.max(0, (s.grandTotal || 0) - (s.due || 0))),
-      0
-    );
+    return dateSales.reduce((sum, s) => sum + getSalePaidAmount(s), 0);
   }, [dateSales]);
 
   const dateDues = useMemo(() => {
@@ -102,14 +99,20 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
     return expenses.filter(e => (e.date || '').slice(0, 10) === closingDate);
   }, [expenses, closingDate]);
 
-  const liveExpenseOutflow = useMemo(() => {
-    return dateExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const dateCashExpenses = useMemo(() => {
+    return dateExpenses.filter(e => (Number(e.amount) || 0) > 0);
   }, [dateExpenses]);
 
+  const datePaperUsageCount = dateExpenses.length - dateCashExpenses.length;
+
+  const liveExpenseOutflow = useMemo(() => {
+    return dateCashExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  }, [dateCashExpenses]);
+
   // Opening Cash logic:
-  // Resets to 0 on 1st of month. On all other days, carries forward the true cumulative
-  // month-to-date cash balance up to the day before closingDate (including unclosed days
-  // and any recorded closing differences) so skipped closing days never wipe out cash.
+  // Resets to 0 on 1st of month. On all other days, carries forward the exact cumulative
+  // month-to-date system cash balance up to the day before closingDate so Expected Drawer Cash
+  // always reconciles 1:1 with the Dashboard Running Month Cash Balance.
   const dateParts = closingDate.split('-');
   const isDayOne = dateParts.length >= 3 && parseInt(dateParts[2], 10) === 1;
 
@@ -121,11 +124,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
     sales.forEach(s => {
       const dt = (s.rawDate || s.date || '').slice(0, 10);
       if (dt.startsWith(monthPrefix) && dt < closingDate) {
-        const paidAmt =
-          s.paid !== undefined && s.paid !== null
-            ? Number(s.paid) || 0
-            : Math.max(0, (Number(s.grandTotal) || 0) - (Number(s.due) || 0));
-        priorSalesCash += paidAmt;
+        priorSalesCash += getSalePaidAmount(s);
       }
     });
 
@@ -145,16 +144,52 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
       }
     });
 
-    let priorClosingDiffs = 0;
-    cashClosings.forEach(c => {
-      const dt = (c.date || '').slice(0, 10);
-      if (dt.startsWith(monthPrefix) && dt < closingDate) {
-        priorClosingDiffs += Number(c.difference) || 0;
+    return Math.round(priorSalesCash + priorDueCash - priorExpenses);
+  }, [isDayOne, closingDate, sales, dueRecords, expenses]);
+
+  // Detect accidental future-dated entries later in the same month (which appear in Running Month totals)
+  const futureMonthSummary = useMemo(() => {
+    if (closingDate !== todayStr || dateParts.length < 3) {
+      return { count: 0, expenseTotal: 0, inflowTotal: 0, dates: [] as string[] };
+    }
+    const monthPrefix = `${dateParts[0]}-${dateParts[1]}`;
+    let count = 0;
+    let expenseTotal = 0;
+    let inflowTotal = 0;
+    const dateSet = new Set<string>();
+
+    sales.forEach(s => {
+      const dt = (s.rawDate || s.date || '').slice(0, 10);
+      if (dt.startsWith(monthPrefix) && dt > closingDate) {
+        inflowTotal += getSalePaidAmount(s);
+        count++;
+        dateSet.add(dt);
+      }
+    });
+    dueRecords.forEach(d => {
+      const dt = (d.date || '').slice(0, 10);
+      if (dt.startsWith(monthPrefix) && dt > closingDate && (Number(d.paid) || 0) > 0) {
+        inflowTotal += Number(d.paid) || 0;
+        count++;
+        dateSet.add(dt);
+      }
+    });
+    expenses.forEach(e => {
+      const dt = (e.date || '').slice(0, 10);
+      if (dt.startsWith(monthPrefix) && dt > closingDate && (Number(e.amount) || 0) > 0) {
+        expenseTotal += Number(e.amount) || 0;
+        count++;
+        dateSet.add(dt);
       }
     });
 
-    return Math.round(priorSalesCash + priorDueCash - priorExpenses + priorClosingDiffs);
-  }, [isDayOne, closingDate, sales, dueRecords, expenses, cashClosings]);
+    return {
+      count,
+      expenseTotal: Math.round(expenseTotal),
+      inflowTotal: Math.round(inflowTotal),
+      dates: Array.from(dateSet).sort()
+    };
+  }, [closingDate, todayStr, sales, dueRecords, expenses]);
 
   const calculatedPrevShortage = 0;
 
@@ -358,6 +393,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                   <span className="text-xs font-bold text-slate-300">Date:</span>
                   <input
                     type="date"
+                    max={todayStr}
                     value={closingDate}
                     onChange={e => setClosingDate(e.target.value)}
                     className="bg-transparent text-xs text-white font-bold focus:outline-none cursor-pointer"
@@ -459,6 +495,19 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
               </div>
             )}
 
+            {/* Future-Dated Entries Warning */}
+            {futureMonthSummary.count > 0 && (
+              <div className="p-3 bg-amber-500/15 border border-amber-500/40 text-amber-200 rounded-2xl text-xs font-bold flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                <span>
+                  Future-dated entry detected in this month ({futureMonthSummary.dates.map(formatDateDisplay).join(', ')}):
+                  {futureMonthSummary.expenseTotal > 0 ? ` Expense ${formatCurrency(futureMonthSummary.expenseTotal)}` : ''}
+                  {futureMonthSummary.inflowTotal > 0 ? ` Inflow ${formatCurrency(futureMonthSummary.inflowTotal)}` : ''}.
+                  {' '}Please edit or delete that future-dated entry so Running Month Cash Balance matches today's drawer exactly.
+                </span>
+              </div>
+            )}
+
             {/* 2-Column Split: System Drawer on Left, Physical Denominations on Right */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Left Column: System Cash Drawer Statement */}
@@ -477,11 +526,11 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                     {/* Opening Cash */}
                     <div className="flex justify-between items-center p-2.5 bg-slate-900 rounded-xl border border-slate-700">
                       <div>
-                        <span className="font-bold text-slate-300 block">Opening Balance (Yesterday's Closing Cash)</span>
+                        <span className="font-bold text-slate-300 block">Opening Balance (Month-to-Date up to Prev Day)</span>
                         <span className="text-[10px] text-slate-400">
                           {isDayOne
                             ? 'Month start (Day 01) - Reset to 0'
-                            : 'Auto-carried over from previous day closing'}
+                            : 'Cumulative month-to-date system cash up to previous day'}
                         </span>
                       </div>
                       <span className="font-black text-cyan-300 text-sm font-tabular">
@@ -536,7 +585,9 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                     <div className="flex justify-between items-center p-2.5 bg-slate-900 rounded-xl border border-slate-800">
                       <div>
                         <span className="font-bold text-slate-300 block">(-) Cash Outflows (Expenses & Purchases)</span>
-                        <span className="text-[10px] text-slate-500">{dateExpenses.length} Entries</span>
+                        <span className="text-[10px] text-slate-500">
+                          {dateCashExpenses.length} Entries{datePaperUsageCount > 0 ? ` (+${datePaperUsageCount} Paper Log)` : ''}
+                        </span>
                       </div>
                       <span className="font-black text-rose-400 text-sm font-tabular">
                         -{formatCurrency(expenseOutflow)}
@@ -568,7 +619,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                     >
                       <Receipt className="w-3.5 h-3.5" />
                       <span>
-                        {showTransactions ? 'Hide Details' : `View ${dateSales.length} Memos & ${dateExpenses.length} Expenses for ${closingDate}`}
+                        {showTransactions ? 'Hide Details' : `View ${dateSales.length} Memos & ${dateCashExpenses.length} Expenses for ${closingDate}`}
                       </span>
                     </button>
 
@@ -583,7 +634,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                               {dateSales.map(s => (
                                 <div key={s.id} className="flex justify-between text-slate-300">
                                   <span>#{s.invoiceNo} • {s.customer} ({s.category})</span>
-                                  <span className="font-bold text-white">Paid: {formatCurrency(s.paid !== undefined && s.paid !== null ? s.paid : Math.max(0, (s.grandTotal || 0) - (s.due || 0)))}</span>
+                                  <span className="font-bold text-white">Paid: {formatCurrency(getSalePaidAmount(s))}</span>
                                 </div>
                               ))}
                             </div>
@@ -591,12 +642,12 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                         </div>
 
                         <div className="border-t border-slate-800 pt-2">
-                          <span className="font-bold text-rose-400 block mb-1">Expenses & Outflows ({dateExpenses.length}):</span>
-                          {dateExpenses.length === 0 ? (
-                            <span className="text-slate-500">No expenses recorded for this day.</span>
+                          <span className="font-bold text-rose-400 block mb-1">Cash Expenses & Outflows ({dateCashExpenses.length}):</span>
+                          {dateCashExpenses.length === 0 ? (
+                            <span className="text-slate-500">No cash expenses recorded for this day.</span>
                           ) : (
                             <div className="space-y-1">
-                              {dateExpenses.map(e => (
+                              {dateCashExpenses.map(e => (
                                 <div key={e.id} className="flex justify-between text-slate-300">
                                   <span>{e.desc} ({e.category})</span>
                                   <span className="font-bold text-rose-300">-{formatCurrency(e.amount)}</span>

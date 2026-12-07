@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Receipt, Printer, Plus, Edit3, Trash2, Check } from 'lucide-react';
 import { ExpenseRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, isDateTodayOrYesterday, getLocalDateStr } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, isDateTodayOrYesterday, isDateFuture, getLocalDateStr } from '../../utils/helpers';
 
 interface ExpenseModalProps {
   expenses: ExpenseRecord[];
@@ -74,7 +74,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const filteredExpenses = expenses.filter(e => {
-    if (filterMonth && e.date && !e.date.startsWith(filterMonth)) return false;
+    if (filterMonth && (!e.date || !e.date.startsWith(filterMonth))) return false;
     return true;
   });
 
@@ -109,6 +109,10 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     }
 
     const isOldExpEdit = Boolean(editingId && editingOrigDate && !isDateTodayOrYesterday(editingOrigDate));
+    if (!isOldExpEdit && isDateFuture(date)) {
+      showToast('ভবিষ্যতের তারিখে খরচ এন্ট্রি করা যাবে না! আজ অথবা পূর্বের তারিখ দিন।', 'warning');
+      return;
+    }
     if (isOldExpEdit) {
       const origAmt = Math.round((editingOrigAmount || 0) * 100) / 100;
       const newAmt = Math.round(amt * 100) / 100;
@@ -215,7 +219,14 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                   filteredExpenses.map(e => (
                     <tr key={e.id} className="hover:bg-slate-900/60 transition">
                       <td className="p-3 whitespace-nowrap text-slate-400 font-semibold">
-                        {formatDateDisplay(e.date)}
+                        <div className="flex items-center gap-1.5">
+                          <span>{formatDateDisplay(e.date)}</span>
+                          {isDateFuture(e.date) && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-black uppercase">
+                              Future
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-3 font-bold text-rose-300">{formatExpenseCategoryEn(e.category)}</td>
                       <td className="p-3 text-slate-300 text-xs">{e.desc || '--'}</td>
@@ -323,6 +334,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               <input
                 type="date"
                 required
+                max={getLocalDateStr()}
                 disabled={Boolean(editingId && editingOrigDate && !isDateTodayOrYesterday(editingOrigDate))}
                 readOnly={Boolean(editingId && editingOrigDate && !isDateTodayOrYesterday(editingOrigDate))}
                 value={date}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, ShoppingCart, Plus, Trash2, Check, Copy } from 'lucide-react';
 import { Product, PurchaseRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, normalizeCategory, isDateTodayOrYesterday, getLocalDateStr } from '../../utils/helpers';
+import { formatCurrency, formatRate, formatDateDisplay, normalizeCategory, isDateTodayOrYesterday, isDateFuture, getLocalDateStr } from '../../utils/helpers';
 
 interface PurchaseModalProps {
   purchases: PurchaseRecord[];
@@ -112,6 +112,10 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDateFuture(date)) {
+      showToast('ভবিষ্যতের তারিখে পারচেজ এন্ট্রি দেওয়া যাবে না! আজ অথবা পূর্বের তারিখ দিন।', 'warning');
+      return;
+    }
 
     const formattedItems = [];
     for (const it of items) {
@@ -213,7 +217,7 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
                       <td className="p-3 text-slate-400 whitespace-nowrap">{formatDateDisplay(p.date)}</td>
                       <td className="p-3 font-bold text-white">{p.product}</td>
                       <td className="p-3 text-center font-black text-blue-300 font-tabular">{p.qty}</td>
-                      <td className="p-3 text-right text-slate-400 font-tabular">{formatCurrency(p.unitCost)}</td>
+                      <td className="p-3 text-right text-slate-400 font-tabular">{formatRate(p.unitCost)}</td>
                       <td className="p-3 text-right font-black text-emerald-400 font-tabular">{formatCurrency(p.totalCost)}</td>
                       <td className="p-3 text-xs text-slate-400">
                         {p.supplier && <span className="text-amber-300 font-bold mr-1">{p.supplier}</span>}
@@ -265,6 +269,7 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
               <input
                 type="date"
                 required
+                max={getLocalDateStr()}
                 value={date}
                 onChange={e => setDate(e.target.value)}
                 className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs sm:text-sm text-white font-semibold focus:outline-none"

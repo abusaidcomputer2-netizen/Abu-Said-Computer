@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Copy, Check } from 'lucide-react';
 import { Product } from '../../types';
-import { normalizeCategory, getLocalDateStr } from '../../utils/helpers';
+import { normalizeCategory, getLocalDateStr, isDateFuture } from '../../utils/helpers';
 
 interface PhotocopyPaperModalProps {
   products: Product[];
@@ -34,6 +34,10 @@ export const PhotocopyPaperModal: React.FC<PhotocopyPaperModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDateFuture(date)) {
+      showToast('ভবিষ্যতের তারিখে পেপার ব্যবহারের এন্ট্রি দেওয়া যাবে না!', 'warning');
+      return;
+    }
     if (!productName) {
       showToast('Please select paper product!', 'warning');
       return;
@@ -136,6 +140,7 @@ export const PhotocopyPaperModal: React.FC<PhotocopyPaperModalProps> = ({
             <input
               type="date"
               required
+              max={getLocalDateStr()}
               value={date}
               onChange={e => setDate(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-3 py-2 text-xs sm:text-sm text-white font-semibold focus:outline-none"

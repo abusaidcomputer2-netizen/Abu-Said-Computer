@@ -15,7 +15,7 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import { SaleRecord, Customer, Product, ExpenseRecord, DueRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, getLocalDateStr } from '../../utils/helpers';
+import { formatCurrency, formatRate, formatDateDisplay, getLocalDateStr } from '../../utils/helpers';
 import * as XLSX from 'xlsx';
 
 interface DataSheetModalProps {
@@ -611,7 +611,7 @@ export const DataSheetModal: React.FC<DataSheetModalProps> = ({
                         {p.name}
                       </td>
                       <td className="py-3 px-4 text-right font-black font-tabular text-emerald-400 text-sm">
-                        {formatCurrency(p.price)}
+                        {formatRate(p.price)}
                       </td>
                     </tr>
                   ))

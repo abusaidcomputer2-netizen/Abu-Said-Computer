@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, Printer, Boxes, Building2 } from 'lucide-react';
 import { Product } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, getLocalDateStr, normalizeCategory } from '../../utils/helpers';
+import { formatCurrency, formatRate, formatDateDisplay, formatInvoicePrintTimestamp, getLocalDateStr, normalizeCategory } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface StockPrintModalProps {
@@ -136,10 +136,10 @@ export const StockPrintModal: React.FC<StockPrintModalProps> = ({ products, curr
                     </td>
                     <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-bold text-slate-900">{p.name}</td>
                     <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right border-r border-slate-200 text-slate-700 font-tabular">
-                      {formatCurrency(c)}
+                      {formatRate(c)}
                     </td>
                     <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right border-r border-slate-200 text-slate-900 font-semibold font-tabular">
-                      {formatCurrency(p.price)}
+                      {formatRate(p.price)}
                     </td>
                     <td className="py-2.5 px-3 print:py-2 print:px-2 text-center border-r border-slate-200 font-black text-blue-900 font-tabular">
                       {q}

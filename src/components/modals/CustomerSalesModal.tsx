@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, TrendingUp, Printer, Search, Users, FileText, Phone } from 'lucide-react';
 import { SaleRecord, Customer } from '../../types';
-import { formatCurrency, formatDateDisplay, resolveCustomerAddress, getBDNow } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, resolveCustomerAddress, getBDNow, getSalePaidAmount } from '../../utils/helpers';
 
 interface CustomerSalesModalProps {
   sales: SaleRecord[];
@@ -101,7 +101,7 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
 
     custMap[key].memoCount++;
     custMap[key].totalPurchased += s.grandTotal || 0;
-    custMap[key].totalPaid += s.paid || 0;
+    custMap[key].totalPaid += getSalePaidAmount(s);
     custMap[key].totalDue += s.due || 0;
     if ((s.rawDate || s.date) >= custMap[key].lastPurchaseDate) {
       custMap[key].lastPurchaseDate = s.rawDate || s.date;
@@ -111,7 +111,7 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
   const summaries = Object.values(custMap).sort((a, b) => b.totalPurchased - a.totalPurchased);
 
   const totalSales = filteredSales.reduce((sum, s) => sum + (s.grandTotal || 0), 0);
-  const totalPaid = filteredSales.reduce((sum, s) => sum + (s.paid || 0), 0);
+  const totalPaid = filteredSales.reduce((sum, s) => sum + getSalePaidAmount(s), 0);
   const totalDue = filteredSales.reduce((sum, s) => sum + (s.due || 0), 0);
 
   return (

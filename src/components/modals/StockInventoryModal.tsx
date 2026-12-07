@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Boxes, Printer, ShoppingCart, Copy, Search } from 'lucide-react';
 import { Product } from '../../types';
-import { formatCurrency, normalizeCategory } from '../../utils/helpers';
+import { formatCurrency, formatRate, normalizeCategory } from '../../utils/helpers';
 
 interface StockInventoryModalProps {
   products: Product[];
@@ -166,9 +166,9 @@ export const StockInventoryModal: React.FC<StockInventoryModalProps> = ({
                     <tr key={p.id} className="hover:bg-slate-900/60 transition">
                       <td className="p-3 text-center font-bold text-amber-400">{p.sl}</td>
                       <td className="p-3 font-bold text-white">{p.name}</td>
-                      <td className="p-3 text-right text-slate-400 font-tabular">{formatCurrency(cost)}</td>
+                      <td className="p-3 text-right text-slate-400 font-tabular">{formatRate(cost)}</td>
                       <td className="p-3 text-right font-black text-emerald-400 font-tabular">
-                        {formatCurrency(p.price)}
+                        {formatRate(p.price)}
                       </td>
                       <td className="p-3 text-center font-bold text-blue-300 font-tabular">{qty}</td>
                       <td className="p-3 text-right font-black text-white font-tabular">

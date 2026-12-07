@@ -33,6 +33,24 @@ export function formatCurrency(val: number | string | undefined | null): string 
   return (isNeg ? '-' : '') + formatted;
 }
 
+export function formatRate(val: number | string | undefined | null): string {
+  if (val === undefined || val === null || val === '' || isNaN(Number(val))) return '0';
+  const num = Math.round(Number(val) * 100) / 100;
+  const isNeg = num < 0;
+  const abs = Math.abs(num);
+  const intPart = Math.floor(abs);
+  const decNum = Math.round((abs - intPart) * 100);
+  const intFormatted = formatCurrency(intPart);
+  if (decNum === 0) return (isNeg ? '-' : '') + intFormatted;
+  const decStr = String(decNum).padStart(2, '0').replace(/0+$/, '');
+  return (isNeg ? '-' : '') + intFormatted + '.' + decStr;
+}
+
+export function getSalePaidAmount(s: { paid?: number | null; grandTotal?: number | null; due?: number | null }): number {
+  if (s.paid !== undefined && s.paid !== null) return Number(s.paid) || 0;
+  return Math.max(0, (Number(s.grandTotal) || 0) - (Number(s.due) || 0));
+}
+
 export function formatDateDisplay(dStr: string | undefined | null): string {
   if (!dStr) return '--';
   let str = String(dStr).trim();
@@ -254,16 +272,8 @@ export function recalculateDueSummaries(dueRecords: any[] = []) {
   };
 }
 
-export function isDateTodayOrYesterday(dateStr?: string): boolean {
-  if (!dateStr) return false;
-  const now = new Date();
-  const bdNow = new Date(now.getTime() + (6 * 60 + now.getTimezoneOffset()) * 60000);
-  const bdYesterday = new Date(bdNow.getTime() - 24 * 60 * 60 * 1000);
-  const fmt = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-  const allowed = new Set([fmt(bdNow), fmt(bdYesterday)]);
-
+export function normalizeIsoDateStr(dateStr?: string): string {
+  if (!dateStr) return '';
   let raw = String(dateStr).trim();
   if (raw.includes('T')) raw = raw.split('T')[0];
   if (raw.includes(' ') && raw.length > 10) raw = raw.split(' ')[0];
@@ -280,8 +290,23 @@ export function isDateTodayOrYesterday(dateStr?: string): boolean {
       raw = `${mmmMatch[3]}-${mNum}-${mmmMatch[1].padStart(2, '0')}`;
     }
   }
+  return raw.substring(0, 10);
+}
 
-  return allowed.has(raw.substring(0, 10));
+export function isDateFuture(dateStr?: string): boolean {
+  const iso = normalizeIsoDateStr(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  return iso > getLocalDateStr();
+}
+
+export function isDateTodayOrYesterday(dateStr?: string): boolean {
+  const iso = normalizeIsoDateStr(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const bdNow = getBDNow();
+  const bdYesterday = new Date(bdNow.getTime() - 24 * 60 * 60 * 1000);
+  const yesterdayStr = getLocalDateStr(bdYesterday);
+  // Allow today, yesterday, and any accidental future-dated record so users can fix/delete it
+  return iso >= yesterdayStr;
 }
 
 export function cleanDueDescription(desc?: string, fallback = '--'): string {

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Printer, PieChart, Building2, TrendingUp, Receipt, BookMarked, Wallet } from 'lucide-react';
 import { SaleRecord, ExpenseRecord, DueRecord } from '../../types';
-import { formatCurrency, formatInvoicePrintTimestamp, formatPeriodHeader, getBDNow } from '../../utils/helpers';
+import { formatCurrency, formatInvoicePrintTimestamp, formatPeriodHeader, getBDNow, getSalePaidAmount } from '../../utils/helpers';
 import { formatExpenseCategoryBn } from './ExpenseModal';
 import { ReportFooter } from '../ReportFooter';
 
@@ -98,24 +98,28 @@ export const BusinessSummaryModal: React.FC<BusinessSummaryModalProps> = ({
     discounts += s.discount || 0;
     netSalesBilled += s.grandTotal;
     newDueBilled += s.due || 0;
-    cashFromSales += s.paid !== undefined && s.paid !== null
-      ? Number(s.paid) || 0
-      : Math.max(0, (s.grandTotal || 0) - (s.due || 0));
+    cashFromSales += getSalePaidAmount(s);
 
-    const ratio = s.subtotal > 0 ? s.grandTotal / s.subtotal : 1.0;
     if (s.items && s.items.length > 0) {
+      const itemsSum = s.items.reduce(
+        (acc, it) => acc + (Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0)),
+        0
+      );
+      const ratio = itemsSum > 0 ? (Number(s.grandTotal) || 0) / itemsSum : 1.0;
       s.items.forEach(it => {
         const cat = (it.category || s.category || '').toLowerCase();
-        const lineVal = (it.total || (it.price * it.qty) || 0) * ratio;
+        const lineBase = Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0);
+        const lineVal = lineBase * ratio;
         if (cat.includes('photocopy')) pSales += lineVal;
         else if (cat.includes('stationery')) sSales += lineVal;
         else oSales += lineVal;
       });
     } else {
       const cat = (s.category || '').toLowerCase();
-      if (cat.includes('photocopy')) pSales += s.grandTotal;
-      else if (cat.includes('stationery')) sSales += s.grandTotal;
-      else oSales += s.grandTotal;
+      const val = Number(s.grandTotal) || 0;
+      if (cat.includes('photocopy')) pSales += val;
+      else if (cat.includes('stationery')) sSales += val;
+      else oSales += val;
     }
   });
 
@@ -123,13 +127,15 @@ export const BusinessSummaryModal: React.FC<BusinessSummaryModalProps> = ({
   const dueCollected = filteredDues.reduce((sum, d) => sum + (d.paid || 0), 0);
   const totalCashInflow = cashFromSales + dueCollected;
 
-  // Expenses breakdown (normalized Bengali category names)
+  // Expenses breakdown (normalized Bengali category names, skipping zero-amount paper logs)
   const expCatMap: Record<string, number> = {};
   let totalOutflow = 0;
   filteredExpenses.forEach(e => {
+    const amt = Number(e.amount) || 0;
+    if (amt <= 0) return;
     const c = formatExpenseCategoryBn(e.category);
-    expCatMap[c] = (expCatMap[c] || 0) + (e.amount || 0);
-    totalOutflow += e.amount || 0;
+    expCatMap[c] = (expCatMap[c] || 0) + amt;
+    totalOutflow += amt;
   });
 
   const netDrawerCash = totalCashInflow - totalOutflow;

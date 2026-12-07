@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Printer, TrendingUp, Users, FileText } from 'lucide-react';
 import { SaleRecord, Customer } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader, resolveCustomerAddress } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader, resolveCustomerAddress, getSalePaidAmount } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface CustomerSalesPrintModalProps {
@@ -35,8 +35,8 @@ export const CustomerSalesPrintModal: React.FC<CustomerSalesPrintModalProps> = (
       return false;
     }
     const d = (s.rawDate || s.date || '').slice(0, 10);
-    if (startDate && d && d < startDate) return false;
-    if (endDate && d && d > endDate) return false;
+    if (startDate && (!d || d < startDate)) return false;
+    if (endDate && (!d || d > endDate)) return false;
     return true;
   });
 
@@ -73,13 +73,14 @@ export const CustomerSalesPrintModal: React.FC<CustomerSalesPrintModalProps> = (
         totalDue: 0
       };
     }
+    const paidAmt = getSalePaidAmount(s);
     custMap[key].memoCount++;
     custMap[key].totalPurchased += s.grandTotal || 0;
-    custMap[key].totalPaid += s.paid || 0;
+    custMap[key].totalPaid += paidAmt;
     custMap[key].totalDue += s.due || 0;
 
     totalSales += s.grandTotal || 0;
-    totalPaid += s.paid || 0;
+    totalPaid += paidAmt;
     totalDue += s.due || 0;
   });
 

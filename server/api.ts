@@ -444,17 +444,8 @@ apiRouter.delete('/products/:id', (req: Request, res: Response) => {
   }
 });
 
-// Helper to verify if a record date is Today or Yesterday (Bangladesh Time)
-export function isDateTodayOrYesterday(dateStr?: string): boolean {
-  if (!dateStr) return false;
-  const now = new Date();
-  const bdNow = new Date(now.getTime() + (6 * 60 + now.getTimezoneOffset()) * 60000);
-  const bdYesterday = new Date(bdNow.getTime() - 24 * 60 * 60 * 1000);
-  const fmt = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-  const allowed = new Set([fmt(bdNow), fmt(bdYesterday)]);
-
+function normalizeIsoDateStr(dateStr?: string): string {
+  if (!dateStr) return '';
   let raw = String(dateStr).trim();
   if (raw.includes('T')) raw = raw.split('T')[0];
   if (raw.includes(' ') && raw.length > 10) raw = raw.split(' ')[0];
@@ -471,8 +462,36 @@ export function isDateTodayOrYesterday(dateStr?: string): boolean {
       raw = `${mmmMatch[3]}-${mNum}-${mmmMatch[1].padStart(2, '0')}`;
     }
   }
+  return raw.substring(0, 10);
+}
 
-  return allowed.has(raw.substring(0, 10));
+function isDateFuture(dateStr?: string): boolean {
+  const iso = normalizeIsoDateStr(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  return iso > getBdDateStr(new Date());
+}
+
+// Helper to verify if a record date is strictly Today or Yesterday (Bangladesh Time)
+export function isDateTodayOrYesterday(dateStr?: string): boolean {
+  const iso = normalizeIsoDateStr(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const now = new Date();
+  const bdNow = new Date(now.getTime() + (6 * 60 + now.getTimezoneOffset()) * 60000);
+  const bdYesterday = new Date(bdNow.getTime() - 24 * 60 * 60 * 1000);
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return iso === fmt(bdNow) || iso === fmt(bdYesterday);
+}
+
+// Allows Today, Yesterday, and accidental future-dated records so users can fix or delete them
+function isDateRecentOrFuture(dateStr?: string): boolean {
+  const iso = normalizeIsoDateStr(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const now = new Date();
+  const bdNow = new Date(now.getTime() + (6 * 60 + now.getTimezoneOffset()) * 60000);
+  const bdYesterday = new Date(bdNow.getTime() - 24 * 60 * 60 * 1000);
+  const yesterdayStr = `${bdYesterday.getFullYear()}-${String(bdYesterday.getMonth() + 1).padStart(2, '0')}-${String(bdYesterday.getDate()).padStart(2, '0')}`;
+  return iso >= yesterdayStr;
 }
 
 // ---------------- CUSTOMERS ----------------
@@ -716,8 +735,10 @@ apiRouter.post('/sales', (req: Request, res: Response) => {
       }
     }
 
-    const paidNum = parseFloat(paid) || 0;
-    const grandNum = parseFloat(grandTotal) || 0;
+    const subNum = Math.max(0, parseFloat(subtotal) || 0);
+    const discNum = Math.min(subNum, Math.max(0, parseFloat(discount) || 0));
+    const grandNum = Math.max(0, Math.round(subNum - discNum));
+    const paidNum = Math.max(0, parseFloat(paid) || 0);
     if (paidNum > grandNum + 0.01) {
       return res.status(400).json({
         status: 'error',
@@ -725,7 +746,7 @@ apiRouter.post('/sales', (req: Request, res: Response) => {
       });
     }
 
-    const dueVal = parseFloat(due) || 0;
+    const dueVal = Math.max(0, Math.round(grandNum - paidNum));
     const rawCustTrim = (customer || '').trim();
     const finalCustName = !rawCustTrim || /^cash customer(\s*\(\d+\))?$/i.test(rawCustTrim) ? 'Cash Customer' : rawCustTrim;
     const isCashCustomer = finalCustName.toLowerCase() === 'cash customer';
@@ -767,8 +788,8 @@ apiRouter.post('/sales', (req: Request, res: Response) => {
     `, [
       invoiceNo, timestampStr, dateStr, user || 'Staff', finalCustName,
       cleanPhone, cleanAddress, categorySummary,
-      desc || '', parseFloat(subtotal) || 0, parseFloat(discount) || 0,
-      parseFloat(grandTotal) || 0, parseFloat(paid) || 0, parseFloat(due) || 0,
+      desc || '', subNum, discNum,
+      grandNum, paidNum, dueVal,
       JSON.stringify(items || [])
     ]);
 
@@ -828,11 +849,11 @@ apiRouter.post('/sales', (req: Request, res: Response) => {
       address: cleanAddress,
       category: categorySummary,
       desc,
-      subtotal,
-      discount,
-      grandTotal,
-      paid,
-      due,
+      subtotal: subNum,
+      discount: discNum,
+      grandTotal: grandNum,
+      paid: paidNum,
+      due: dueVal,
       items
     };
 
@@ -874,12 +895,17 @@ apiRouter.put('/sales/:id', (req: Request, res: Response) => {
     }
 
     // Rules:
-    // Today or Yesterday: Edited freely without conditions
+    // Today or Yesterday (or accidental future date): Edited freely without conditions
     // Old Memos: Total amount and paid amount MUST remain exactly identical! Cannot be higher or lower.
-    const isRecent = isDateTodayOrYesterday(existing.date);
+    const isRecent = isDateRecentOrFuture(existing.date);
+    const subNum = Math.max(0, parseFloat(subtotal) || 0);
+    const discNum = Math.min(subNum, Math.max(0, parseFloat(discount) || 0));
+    const grandNum = Math.max(0, Math.round(subNum - discNum));
+    const paidNum = Math.max(0, parseFloat(paid) || 0);
+
     if (!isRecent) {
       const origGrand = Math.round((parseFloat(existing.grand_total) || 0) * 100) / 100;
-      const newGrand = Math.round((parseFloat(grandTotal) || 0) * 100) / 100;
+      const newGrand = Math.round(grandNum * 100) / 100;
       if (Math.abs(newGrand - origGrand) > 0.01) {
         return res.status(400).json({
           status: 'error',
@@ -887,7 +913,7 @@ apiRouter.put('/sales/:id', (req: Request, res: Response) => {
         });
       }
       const origPaid = Math.round((parseFloat(existing.paid) || 0) * 100) / 100;
-      const newPaidCheck = Math.round((parseFloat(paid) || 0) * 100) / 100;
+      const newPaidCheck = Math.round(paidNum * 100) / 100;
       if (Math.abs(newPaidCheck - origPaid) > 0.01) {
         return res.status(400).json({
           status: 'error',
@@ -896,8 +922,6 @@ apiRouter.put('/sales/:id', (req: Request, res: Response) => {
       }
     }
 
-    const paidNum = parseFloat(paid) || 0;
-    const grandNum = parseFloat(grandTotal) || 0;
     if (paidNum > grandNum + 0.01) {
       return res.status(400).json({
         status: 'error',
@@ -905,7 +929,7 @@ apiRouter.put('/sales/:id', (req: Request, res: Response) => {
       });
     }
 
-    const dueVal = parseFloat(due) || 0;
+    const dueVal = Math.max(0, Math.round(grandNum - paidNum));
     const rawUpdateCustTrim = (customer || '').trim();
     const finalUpdateCust = !rawUpdateCustTrim || /^cash customer(\s*\(\d+\))?$/i.test(rawUpdateCustTrim) ? 'Cash Customer' : rawUpdateCustTrim;
     const isCashCust = finalUpdateCust.toLowerCase() === 'cash customer';
@@ -991,10 +1015,10 @@ apiRouter.put('/sales/:id', (req: Request, res: Response) => {
     const categorySummary = Array.from(categorySet).join(', ') || 'Photocopy';
 
     const cleanDesc = desc ? String(desc).trim() : '';
-    const subVal = parseFloat(subtotal) || 0;
-    const discVal = parseFloat(discount) || 0;
-    const grandVal = parseFloat(grandTotal) || 0;
-    const paidVal = parseFloat(paid) || 0;
+    const subVal = subNum;
+    const discVal = discNum;
+    const grandVal = grandNum;
+    const paidVal = paidNum;
 
     // Update sales record
     runSql(`
@@ -1102,8 +1126,8 @@ apiRouter.delete('/sales/:id', (req: Request, res: Response) => {
     const existing = queryOne('SELECT * FROM sales WHERE id = ?', [saleId]);
     if (!existing) return res.status(404).json({ status: 'error', message: 'Invoice not found' });
 
-    // Deletion rule: Old memos cannot be deleted! Only today's or yesterday's can be deleted.
-    const isRecent = isDateTodayOrYesterday(existing.date);
+    // Deletion rule: Old memos cannot be deleted! Only today's or yesterday's (or accidental future) can be deleted.
+    const isRecent = isDateRecentOrFuture(existing.date);
     if (!isRecent) {
       return res.status(403).json({
         status: 'error',
@@ -1165,6 +1189,40 @@ apiRouter.post('/due-ledger/payment', (req: Request, res: Response) => {
 
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
+    if (isDateFuture(dateStr)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'ভবিষ্যতের তারিখে পেমেন্ট এন্ট্রি দেওয়া যাবে না! আজ অথবা পূর্বের তারিখ দিন।'
+      });
+    }
+
+    // Overpayment guard: payment cannot exceed customer's active outstanding due
+    const custTrim = customer.trim().toLowerCase();
+    const phoneNorm = (phone || '').trim().replace(/[\s\-\(\)]/g, '');
+    const custDueRows = queryAll<{ customer_name: string; customer_phone: string; due_dr: number; paid_cr: number }>(
+      'SELECT customer_name, customer_phone, due_dr, paid_cr FROM due_ledger WHERE LOWER(TRIM(customer_name)) = ?',
+      [custTrim]
+    );
+    const matchingRows = phoneNorm
+      ? custDueRows.filter(r => {
+          const rp = (r.customer_phone || '').trim().replace(/[\s\-\(\)]/g, '');
+          return !rp || rp === phoneNorm;
+        })
+      : custDueRows;
+    const currentNetDue = matchingRows.reduce((sum, r) => sum + ((Number(r.due_dr) || 0) - (Number(r.paid_cr) || 0)), 0);
+    if (currentNetDue <= 0.01) {
+      return res.status(400).json({
+        status: 'error',
+        message: `"${customer.trim()}" এর কোনো বাকি পাওনা নেই!`
+      });
+    }
+    if (amt > currentNetDue + 0.01) {
+      return res.status(400).json({
+        status: 'error',
+        message: `পেমেন্ট টাকা (${amt}) কাস্টমারের মোট বাকি (${Math.round(currentNetDue)}) থেকে বেশি হতে পারবে না!`
+      });
+    }
+
     const timestampStr = `${dateStr} ${getBdTimeStr(now)}`;
 
     const entryId = getNextPrefixedId('due_ledger', 'PAY');
@@ -1221,6 +1279,12 @@ apiRouter.post('/purchases', (req: Request, res: Response) => {
 
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
+    if (isDateFuture(dateStr)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'ভবিষ্যতের তারিখে পারচেজ এন্ট্রি দেওয়া যাবে না! আজ অথবা পূর্বের তারিখ দিন।'
+      });
+    }
     const timestampStr = `${dateStr} ${getBdTimeStr(now)}`;
 
     let grandTotal = 0;
@@ -1330,6 +1394,9 @@ apiRouter.post('/photocopy-paper', (req: Request, res: Response) => {
 
     const qVal = parseFloat(qty) || 0;
     if (qVal <= 0) return res.status(400).json({ status: 'error', message: 'Quantity must be greater than 0' });
+    if (date && isDateFuture(date)) {
+      return res.status(400).json({ status: 'error', message: 'ভবিষ্যতের তারিখে পেপার ব্যবহারের এন্ট্রি দেওয়া যাবে না!' });
+    }
 
     // 1. Deduct stock from products inventory (with stock check)
     const prod = queryOne('SELECT id, name, stock_qty FROM products WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))', [pName]);
@@ -1374,7 +1441,7 @@ apiRouter.delete('/purchases/:id', (req: Request, res: Response) => {
     const pur = queryOne('SELECT * FROM purchases WHERE id = ?', [id]);
     if (!pur) return res.status(404).json({ status: 'error', message: 'Purchase record not found' });
 
-    if (!isDateTodayOrYesterday(pur.date)) {
+    if (!isDateRecentOrFuture(pur.date)) {
       return res.status(403).json({
         status: 'error',
         message: 'পুরাতন ক্রয়ের তথ্য ডিলিট করা সম্পূর্ণ নিষিদ্ধ! শুধুমাত্র আজ অথবা গতকালের তথ্য ডিলিট করা যাবে।'
@@ -1403,6 +1470,12 @@ apiRouter.post('/expenses', (req: Request, res: Response) => {
 
     const now = new Date();
     const dateStr = date || getBdDateStr(now);
+    if (isDateFuture(dateStr)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'ভবিষ্যতের তারিখে খরচ এন্ট্রি করা যাবে না! আজ অথবা পূর্বের তারিখ দিন।'
+      });
+    }
     const timestampStr = `${dateStr} ${getBdTimeStr(now)}`;
 
     const expId = getNextPrefixedId('expenses', 'EXP');
@@ -1447,9 +1520,15 @@ apiRouter.put('/expenses/:id', (req: Request, res: Response) => {
     }
 
     // Rules:
-    // Today or Yesterday: Edited freely
-    // Old records: amount must remain identical!
-    const isRecent = isDateTodayOrYesterday(existing.date);
+    // Today or Yesterday (or accidental future date): Edited freely (cannot set a new future date)
+    // Old records: amount and date must remain identical!
+    const isRecent = isDateRecentOrFuture(existing.date);
+    if (isRecent && date && isDateFuture(date)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'ভবিষ্যতের তারিখে খরচ সেভ করা যাবে না! আজ অথবা পূর্বের তারিখ দিন।'
+      });
+    }
     if (!isRecent) {
       const origAmt = Math.round(origAmtRaw * 100) / 100;
       const newAmt = Math.round(amt * 100) / 100;
@@ -1480,7 +1559,7 @@ apiRouter.delete('/expenses/:id', (req: Request, res: Response) => {
     const existing = queryOne('SELECT * FROM expenses WHERE id = ?', [id]);
     if (!existing) return res.status(404).json({ status: 'error', message: 'Expense not found' });
 
-    const isRecent = isDateTodayOrYesterday(existing.date);
+    const isRecent = isDateRecentOrFuture(existing.date);
     if (!isRecent) {
       return res.status(403).json({
         status: 'error',
