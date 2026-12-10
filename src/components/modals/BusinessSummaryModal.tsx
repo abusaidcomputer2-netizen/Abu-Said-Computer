@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Printer, PieChart, Building2, TrendingUp, Receipt, BookMarked, Wallet } from 'lucide-react';
 import { SaleRecord, ExpenseRecord, DueRecord } from '../../types';
-import { formatCurrency, formatInvoicePrintTimestamp, formatPeriodHeader, getBDNow, getSalePaidAmount } from '../../utils/helpers';
+import { formatCurrency, formatInvoicePrintTimestamp, formatPeriodHeader, getBDNow, getSalePaidAmount, normalizeIsoDateStr } from '../../utils/helpers';
 import { formatExpenseCategoryBn } from './ExpenseModal';
 import { ReportFooter } from '../ReportFooter';
 
@@ -59,26 +59,26 @@ export const BusinessSummaryModal: React.FC<BusinessSummaryModalProps> = ({
 
   // Filter records (normalized to YYYY-MM-DD)
   const filteredSales = sales.filter(s => {
-    const d = (s.rawDate || s.date || '').slice(0, 10);
+    const d = normalizeIsoDateStr(s.rawDate || s.date);
     if (filterMonth && !d.startsWith(filterMonth)) return false;
-    if (startDate && d < startDate) return false;
-    if (endDate && d > endDate) return false;
+    if (startDate && (!d || d < startDate)) return false;
+    if (endDate && (!d || d > endDate)) return false;
     return true;
   });
 
   const filteredExpenses = expenses.filter(e => {
-    const d = (e.date || '').slice(0, 10);
+    const d = normalizeIsoDateStr(e.date);
     if (filterMonth && !d.startsWith(filterMonth)) return false;
-    if (startDate && d < startDate) return false;
-    if (endDate && d > endDate) return false;
+    if (startDate && (!d || d < startDate)) return false;
+    if (endDate && (!d || d > endDate)) return false;
     return true;
   });
 
   const filteredDues = dueRecords.filter(d => {
-    const dt = (d.date || '').slice(0, 10);
+    const dt = normalizeIsoDateStr(d.date);
     if (filterMonth && !dt.startsWith(filterMonth)) return false;
-    if (startDate && dt < startDate) return false;
-    if (endDate && dt > endDate) return false;
+    if (startDate && (!dt || dt < startDate)) return false;
+    if (endDate && (!dt || dt > endDate)) return false;
     return true;
   });
 
@@ -130,12 +130,14 @@ export const BusinessSummaryModal: React.FC<BusinessSummaryModalProps> = ({
   // Expenses breakdown (normalized Bengali category names, skipping zero-amount paper logs)
   const expCatMap: Record<string, number> = {};
   let totalOutflow = 0;
+  let monetaryOutflowCount = 0;
   filteredExpenses.forEach(e => {
     const amt = Number(e.amount) || 0;
     if (amt <= 0) return;
     const c = formatExpenseCategoryBn(e.category);
     expCatMap[c] = (expCatMap[c] || 0) + amt;
     totalOutflow += amt;
+    monetaryOutflowCount++;
   });
 
   const netDrawerCash = totalCashInflow - totalOutflow;
@@ -148,7 +150,7 @@ export const BusinessSummaryModal: React.FC<BusinessSummaryModalProps> = ({
   let prevDueRaw = 0;
   if (periodStartBound) {
     dueRecords.forEach(d => {
-      const dt = (d.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(d.date);
       if (dt && dt < periodStartBound) {
         prevDueRaw += (d.due || 0) - (d.paid || 0);
       }
@@ -334,7 +336,7 @@ export const BusinessSummaryModal: React.FC<BusinessSummaryModalProps> = ({
                 {formatCurrency(totalOutflow)}
               </div>
               <span className="text-[9px] sm:text-[10px] text-rose-600 font-semibold">
-                {filteredExpenses.length} Entries
+                {monetaryOutflowCount} Entries
               </span>
             </div>
 

@@ -1,25 +1,39 @@
 import React, { useState } from 'react';
-import { X, Printer, Receipt, Building2, Layers, List } from 'lucide-react';
+import { X, Printer, Receipt, Layers, List } from 'lucide-react';
 import { ExpenseRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader, normalizeIsoDateStr } from '../../utils/helpers';
 import { formatExpenseCategoryBn } from './ExpenseModal';
 import { ReportFooter } from '../ReportFooter';
 
 interface ExpensePrintModalProps {
   expenses: ExpenseRecord[];
+  filterMonth?: string;
   currentUser: string;
   onClose: () => void;
 }
 
-export const ExpensePrintModal: React.FC<ExpensePrintModalProps> = ({ expenses, currentUser, onClose }) => {
+export const ExpensePrintModal: React.FC<ExpensePrintModalProps> = ({
+  expenses,
+  filterMonth = '',
+  currentUser,
+  onClose
+}) => {
   const [viewMode, setViewMode] = useState<'summary' | 'detailed'>('summary');
   const nowFormatted = formatInvoicePrintTimestamp(new Date());
+
+  const filteredExpenses = expenses.filter(e => {
+    const d = normalizeIsoDateStr(e.date);
+    if (filterMonth && (!d || !d.startsWith(filterMonth))) return false;
+    return true;
+  });
+
+  const periodLabel = formatPeriodHeader(undefined, undefined, filterMonth);
 
   // Aggregate by category
   const catMap: Record<string, { category: string; count: number; amount: number }> = {};
   let totalAmount = 0;
 
-  expenses.forEach(e => {
+  filteredExpenses.forEach(e => {
     const c = formatExpenseCategoryBn(e.category);
     if (!catMap[c]) catMap[c] = { category: c, count: 0, amount: 0 };
     catMap[c].count++;
@@ -34,10 +48,15 @@ export const ExpensePrintModal: React.FC<ExpensePrintModalProps> = ({ expenses, 
       <div className="print-modal-dialog bg-white text-slate-800 w-full max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl overflow-hidden flex flex-col my-auto border border-slate-200 print:w-full print:max-w-none print:max-h-none print:shadow-none print:border-none print:m-0 print:rounded-none print:static">
         {/* Control Bar */}
         <div className="no-print bg-slate-50 px-6 py-3.5 border-b border-slate-200 flex justify-between items-center flex-wrap gap-2 flex-shrink-0">
-          <span className="text-xs font-black text-slate-700 uppercase flex items-center gap-1.5">
-            <Receipt className="w-4 h-4 text-rose-600" />
-            <span>Official Expense Sheet Preview</span>
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-black text-slate-700 uppercase flex items-center gap-1.5">
+              <Receipt className="w-4 h-4 text-rose-600" />
+              <span>Official Expense Sheet Preview</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-lg text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200">
+              {periodLabel}
+            </span>
+          </div>
 
           <div className="flex items-center gap-2">
             <div className="bg-slate-200 p-0.5 rounded-xl flex items-center text-xs font-bold shadow-inner">
@@ -106,6 +125,9 @@ export const ExpensePrintModal: React.FC<ExpensePrintModalProps> = ({ expenses, 
               <div className="text-right flex-shrink-0">
                 <h3 className="text-xl font-black text-rose-900 uppercase">EXPENSE STATEMENT</h3>
                 <p className="text-xs text-slate-600 font-semibold mt-1 text-right">
+                  <span className="font-bold text-slate-900">{periodLabel}</span> : Period
+                </p>
+                <p className="text-xs text-slate-600 font-semibold text-right">
                   <span className="font-bold text-slate-900">{viewMode === 'summary' ? 'Category Summary' : 'Detailed List'}</span> : Format
                 </p>
               </div>
@@ -122,22 +144,30 @@ export const ExpensePrintModal: React.FC<ExpensePrintModalProps> = ({ expenses, 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
-                {categoriesSorted.map((c, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-center border-r border-slate-200 font-bold text-slate-500 font-tabular">
-                      {idx + 1}
-                    </td>
-                    <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-bold text-slate-900">
-                      {c.category}
-                    </td>
-                    <td className="py-2.5 px-3 print:py-2 print:px-2 text-center border-r border-slate-200 text-blue-700 font-bold">
-                      {c.count} Entries
-                    </td>
-                    <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right font-black text-rose-700 font-tabular text-sm">
-                      {formatCurrency(c.amount)}
+                {categoriesSorted.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-slate-500 font-medium">
+                      No expense records found for this period.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  categoriesSorted.map((c, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-center border-r border-slate-200 font-bold text-slate-500 font-tabular">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-bold text-slate-900">
+                        {c.category}
+                      </td>
+                      <td className="py-2.5 px-3 print:py-2 print:px-2 text-center border-r border-slate-200 text-blue-700 font-bold">
+                        {c.count} Entries
+                      </td>
+                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right font-black text-rose-700 font-tabular text-sm">
+                        {formatCurrency(c.amount)}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
               <tfoot className="border-t-2 border-slate-300 bg-rose-50 font-black text-rose-900 text-xs">
                 <tr>
@@ -145,7 +175,7 @@ export const ExpensePrintModal: React.FC<ExpensePrintModalProps> = ({ expenses, 
                     Grand Total:
                   </td>
                   <td className="py-2 px-2 text-center text-blue-900 border-r border-slate-200">
-                    {expenses.length} Entries
+                    {filteredExpenses.length} Entries
                   </td>
                   <td className="py-2.5 px-3 text-right text-base text-rose-900 font-black font-tabular">
                     {formatCurrency(totalAmount)}
@@ -165,30 +195,38 @@ export const ExpensePrintModal: React.FC<ExpensePrintModalProps> = ({ expenses, 
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
-                {expenses.map((e, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-center border-r border-slate-200 font-bold text-slate-500 font-tabular">
-                      {idx + 1}
-                    </td>
-                    <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-semibold text-slate-800 whitespace-nowrap">
-                      {formatDateDisplay(e.date)}
-                    </td>
-                    <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-bold text-rose-800">
-                      {formatExpenseCategoryBn(e.category)}
-                    </td>
-                    <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 text-slate-700 text-xs">
-                      {e.desc || '--'}
-                    </td>
-                    <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right font-black text-rose-700 font-tabular">
-                      {e.amount > 0 ? formatCurrency(e.amount) : '--'}
+                {filteredExpenses.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-500 font-medium">
+                      No expense records found for this period.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredExpenses.map((e, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-center border-r border-slate-200 font-bold text-slate-500 font-tabular">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-semibold text-slate-800 whitespace-nowrap">
+                        {formatDateDisplay(e.date)}
+                      </td>
+                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 font-bold text-rose-800">
+                        {formatExpenseCategoryBn(e.category)}
+                      </td>
+                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 border-r border-slate-200 text-slate-700 text-xs">
+                        {e.desc || '--'}
+                      </td>
+                      <td className="py-2.5 px-3.5 print:py-2 print:px-3 text-right font-black text-rose-700 font-tabular">
+                        {e.amount > 0 ? formatCurrency(e.amount) : '--'}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
               <tfoot className="border-t-2 border-slate-300 bg-rose-50 font-black text-rose-900 text-sm">
                 <tr>
                   <td colSpan={4} className="py-2.5 px-3 text-right font-black text-slate-800">
-                    Total Operating Expenses:
+                    Total Operating Expenses ({filteredExpenses.length} Entries):
                   </td>
                   <td className="py-2.5 px-3 text-right text-base text-rose-900 font-black font-tabular">
                     {formatCurrency(totalAmount)}

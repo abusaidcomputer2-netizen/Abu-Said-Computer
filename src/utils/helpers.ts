@@ -289,6 +289,11 @@ export function normalizeIsoDateStr(dateStr?: string): string {
     if (mNum) {
       raw = `${mmmMatch[3]}-${mNum}-${mmmMatch[1].padStart(2, '0')}`;
     }
+  } else {
+    const dmyMatch = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(raw);
+    if (dmyMatch) {
+      raw = `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+    }
   }
   return raw.substring(0, 10);
 }

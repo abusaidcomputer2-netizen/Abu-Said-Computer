@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { X, Printer, Building2 } from 'lucide-react';
 import { DueRecord, SaleRecord } from '../../types';
-import { formatCurrency, formatRate, formatDateDisplay, formatInvoicePrintTimestamp, generateBarcodeSvg, getSalePaidAmount } from '../../utils/helpers';
+import { formatCurrency, formatRate, formatDateDisplay, formatInvoicePrintTimestamp, generateBarcodeSvg, getSalePaidAmount, normalizeIsoDateStr } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface InvoiceModalProps {
@@ -19,7 +19,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, dueRecords = [
 
     const custLower = sale.customer.trim().toLowerCase();
     const salePhoneNorm = (sale.phone || '').replace(/[\s\-\(\)]/g, '');
-    const saleDate = (sale.rawDate || sale.date || '').slice(0, 10);
+    const saleDate = normalizeIsoDateStr(sale.rawDate || sale.date);
     const invId = `INV-${sale.invoiceNo}`;
 
     const belongsToCustomer = (d: DueRecord) => {
@@ -41,7 +41,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ sale, dueRecords = [
     let prevNet = 0;
     custEntries.forEach(d => {
       if (isThisMemoRecord(d)) return;
-      const dDate = (d.date || '').slice(0, 10);
+      const dDate = normalizeIsoDateStr(d.date);
       if (saleDate && dDate) {
         if (dDate > saleDate) return;
         if (dDate === saleDate) {

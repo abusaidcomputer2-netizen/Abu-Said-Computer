@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { X, Printer, Layers, Award, Users, UserCheck } from 'lucide-react';
 import { SaleRecord, User } from '../../types';
-import { formatCurrency, formatInvoicePrintTimestamp, formatPeriodHeader, normalizeCategory, getBDNow } from '../../utils/helpers';
+import { formatCurrency, formatInvoicePrintTimestamp, formatPeriodHeader, normalizeCategory, getBDNow, normalizeIsoDateStr } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface CommissionReportModalProps {
@@ -34,19 +34,26 @@ function computeCommissionStats(staffName: string, records: SaleRecord[]): Staff
   const uniqueDays = new Set<string>();
 
   records.forEach(s => {
-    const d = (s.rawDate || s.date || '').substring(0, 10).trim();
+    const d = normalizeIsoDateStr(s.rawDate || s.date);
     if (d) uniqueDays.add(d);
 
-    const saleNet = s.grandTotal || (s.subtotal - (s.discount || 0)) || 0;
+    const saleNet =
+      s.grandTotal !== undefined && s.grandTotal !== null
+        ? Number(s.grandTotal) || 0
+        : Math.max(0, (Number(s.subtotal) || 0) - (Number(s.discount) || 0));
     netSales += saleNet;
 
     if (s.items && s.items.length > 0) {
-      const itemsSum = s.items.reduce((sum, it) => sum + (it.total || 0), 0) || 1;
-      const discountRatio = saleNet / itemsSum;
+      const itemsSum = s.items.reduce(
+        (sum, it) => sum + (Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0)),
+        0
+      );
+      const discountRatio = itemsSum > 0 ? saleNet / itemsSum : 1.0;
 
       s.items.forEach(it => {
         const cat = normalizeCategory(it.category || s.category);
-        const effectiveAmount = (it.total || 0) * discountRatio;
+        const lineBase = Number(it.total) || (Number(it.price) || 0) * (Number(it.qty) || 0);
+        const effectiveAmount = lineBase * discountRatio;
         if (cat === 'Photocopy') {
           photocopySales += effectiveAmount;
         } else if (cat === 'Online Application') {
@@ -130,7 +137,7 @@ export const CommissionReportModal: React.FC<CommissionReportModalProps> = ({
   // Month-filtered sales (across all staff)
   const monthSales = useMemo(() => {
     return sales.filter(s => {
-      const rawDate = s.rawDate || s.date || '';
+      const rawDate = normalizeIsoDateStr(s.rawDate || s.date);
       return selectedMonth ? rawDate.startsWith(selectedMonth) : true;
     });
   }, [sales, selectedMonth]);

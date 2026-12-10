@@ -75,7 +75,7 @@ import {
   dispatchClientAutoBackup,
   ShopSnapshotPayload
 } from './services/cloudSync';
-import { normalizeCategory, recalculateDueSummaries, getLocalDateStr, getBDNow, isDateTodayOrYesterday, isDateFuture, formatCurrency, getSalePaidAmount } from './utils/helpers';
+import { normalizeCategory, recalculateDueSummaries, getLocalDateStr, getBDNow, isDateTodayOrYesterday, isDateFuture, formatCurrency, getSalePaidAmount, normalizeIsoDateStr } from './utils/helpers';
 import { 
   FALLBACK_USERS, 
   FALLBACK_PRODUCTS, 
@@ -180,6 +180,7 @@ export default function App() {
   const [paperUsageOpen, setPaperUsageOpen] = useState(false);
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [expensePrintOpen, setExpensePrintOpen] = useState(false);
+  const [expenseFilterMonth, setExpenseFilterMonth] = useState(() => getLocalDateStr().slice(0, 7));
   const [businessSummaryOpen, setBusinessSummaryOpen] = useState(false);
   const [customerSalesOpen, setCustomerSalesOpen] = useState(false);
   const [customerSalesPrintOpen, setCustomerSalesPrintOpen] = useState(false);
@@ -777,7 +778,10 @@ export default function App() {
     else if (tab === 'stock') setStockInventoryOpen(true);
     else if (tab === 'purchases') setPurchaseOpen(true);
     else if (tab === 'financial') setBusinessSummaryOpen(true);
-    else if (tab === 'expenses') setExpenseOpen(true);
+    else if (tab === 'expenses') {
+      setExpenseFilterMonth(getLocalDateStr().slice(0, 7));
+      setExpenseOpen(true);
+    }
     else if (tab === 'products') setProductOpen(true);
     else if (tab === 'users') setUserOpen(true);
     else if (tab === 'migration') setMigrationOpen(true);
@@ -805,7 +809,7 @@ export default function App() {
       if (s.user.toLowerCase() !== filterStaff.toLowerCase()) return false;
     }
 
-    const d = (s.rawDate || s.date || '').slice(0, 10);
+    const d = normalizeIsoDateStr(s.rawDate || s.date);
     if (filterMonth && !d.startsWith(filterMonth)) return false;
     if (filterStartDate && d < filterStartDate) return false;
     if (filterEndDate && d > filterEndDate) return false;
@@ -861,7 +865,7 @@ export default function App() {
   let duePaidInPeriod = 0;
   if (!isSingleUserScope) {
     dueRecords.forEach(d => {
-      const dt = (d.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(d.date);
       if (filterMonth && !dt.startsWith(filterMonth)) return;
       if (filterStartDate && dt < filterStartDate) return;
       if (filterEndDate && dt > filterEndDate) return;
@@ -875,7 +879,7 @@ export default function App() {
   let filteredExpenseTotal = 0;
   if (!isSingleUserScope) {
     expenses.forEach(e => {
-      const dt = (e.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(e.date);
       if (filterMonth && !dt.startsWith(filterMonth)) return;
       if (filterStartDate && dt < filterStartDate) return;
       if (filterEndDate && dt > filterEndDate) return;
@@ -996,7 +1000,7 @@ export default function App() {
       (finalRecord.items || []).forEach((it: any) => {
         if (it.category && it.category.toLowerCase().includes('stationery') && it.name) {
           const k = it.name.trim().toLowerCase();
-          newQtyByName[k] = (newQtyByName[k] || 0) + (parseFloat(it.qty) || 1);
+          newQtyByName[k] = (newQtyByName[k] || 0) + (parseFloat(it.qty) || 0);
         }
       });
 
@@ -2151,6 +2155,7 @@ export default function App() {
             setStockInventoryOpen(true);
           }}
           onOpenExpenses={() => {
+            setExpenseFilterMonth(getLocalDateStr().slice(0, 7));
             setActiveTab('expenses');
             setExpenseOpen(true);
           }}
@@ -2247,7 +2252,7 @@ export default function App() {
           currentUser={currentUser.username}
           onClose={() => {
             setInvoiceModalSale(null);
-            if (!dueLedgerOpen && !customerSalesOpen) {
+            if (!dueLedgerOpen && !customerSalesOpen && activeTab !== 'dashboard') {
               setActiveTab('sales');
             }
           }}
@@ -2373,6 +2378,8 @@ export default function App() {
         <ExpenseModal
           expenses={expenses}
           currentUser={currentUser.username}
+          filterMonth={expenseFilterMonth}
+          onFilterMonthChange={setExpenseFilterMonth}
           onClose={() => {
             setExpenseOpen(false);
             setActiveTab('sales');
@@ -2390,6 +2397,7 @@ export default function App() {
       {expensePrintOpen && (
         <ExpensePrintModal
           expenses={expenses}
+          filterMonth={expenseFilterMonth}
           currentUser={currentUser.username}
           onClose={() => {
             setExpensePrintOpen(false);

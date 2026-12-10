@@ -30,7 +30,7 @@ import {
   Award
 } from 'lucide-react';
 import { SaleRecord, DueRecord, ExpenseRecord, Product, CustomerDueSummary } from '../types';
-import { formatCurrency, normalizeCategory, getLocalDateStr, getBDNow, getSalePaidAmount } from '../utils/helpers';
+import { formatCurrency, normalizeCategory, getLocalDateStr, getBDNow, getSalePaidAmount, normalizeIsoDateStr } from '../utils/helpers';
 
 interface DashboardViewProps {
   sales: SaleRecord[];
@@ -90,7 +90,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Filter sales according to selected period
   const filteredSales = useMemo(() => {
     return sales.filter(s => {
-      const d = (s.rawDate || s.date || '').slice(0, 10);
+      const d = normalizeIsoDateStr(s.rawDate || s.date);
       if (period === 'today') return d === todayStr;
       if (period === 'month') return d.startsWith(currentMonthStr);
       if (period === 'last_month') return d.startsWith(lastMonthStr);
@@ -104,7 +104,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Filter expenses according to selected period
   const filteredExpenses = useMemo(() => {
     return expenses.filter(e => {
-      const d = (e.date || '').slice(0, 10);
+      const d = normalizeIsoDateStr(e.date);
       if (period === 'today') return d === todayStr;
       if (period === 'month') return d.startsWith(currentMonthStr);
       if (period === 'last_month') return d.startsWith(lastMonthStr);
@@ -120,13 +120,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalCashPaid = useMemo(() => filteredSales.reduce((acc, s) => acc + getSalePaidAmount(s), 0), [filteredSales]);
   const totalDueGenerated = useMemo(() => filteredSales.reduce((acc, s) => acc + (s.due || 0), 0), [filteredSales]);
   const totalExpenseVal = useMemo(() => filteredExpenses.reduce((acc, e) => acc + (e.amount || 0), 0), [filteredExpenses]);
+  const monetaryExpenseCount = useMemo(() => filteredExpenses.filter(e => (Number(e.amount) || 0) > 0).length, [filteredExpenses]);
   const invoiceCount = filteredSales.length;
   const avgTicket = invoiceCount > 0 ? Math.round(totalBilled / invoiceCount) : 0;
 
   // Dues collected during selected period
   const dueCollectedInPeriod = useMemo(() => {
     return dueRecords.filter(d => {
-      const dt = (d.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(d.date);
       if (period === 'today') return dt === todayStr;
       if (period === 'month') return dt.startsWith(currentMonthStr);
       if (period === 'last_month') return dt.startsWith(lastMonthStr);
@@ -255,7 +256,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
 
     sales.forEach(s => {
-      const d = (s.rawDate || s.date || '').slice(0, 10);
+      const d = normalizeIsoDateStr(s.rawDate || s.date);
       if (dayMap[d]) {
         dayMap[d].revenue += s.grandTotal;
         dayMap[d].count += 1;
@@ -437,7 +438,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {formatCurrency(totalExpenseVal)}
           </div>
           <div className="text-[11px] text-slate-400 font-medium mt-1.5">
-            {filteredExpenses.length} Slips Recorded
+            {monetaryExpenseCount} Slips Recorded
           </div>
         </div>
 

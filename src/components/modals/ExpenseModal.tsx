@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { X, Receipt, Printer, Plus, Edit3, Trash2, Check } from 'lucide-react';
 import { ExpenseRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, isDateTodayOrYesterday, isDateFuture, getLocalDateStr } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, formatPeriodHeader, isDateTodayOrYesterday, isDateFuture, getLocalDateStr, normalizeIsoDateStr } from '../../utils/helpers';
 
 interface ExpenseModalProps {
   expenses: ExpenseRecord[];
   currentUser: string;
+  filterMonth?: string;
+  onFilterMonthChange?: (month: string) => void;
   onClose: () => void;
   onOpenExpensePrint: () => void;
   onSubmitExpense: (data: any) => Promise<void>;
@@ -56,13 +58,21 @@ const DEFAULT_CATEGORIES = EXPENSE_CATEGORIES_BN;
 export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   expenses,
   currentUser,
+  filterMonth: controlledFilterMonth,
+  onFilterMonthChange,
   onClose,
   onOpenExpensePrint,
   onSubmitExpense,
   onDeleteExpense,
   showToast
 }) => {
-  const [filterMonth, setFilterMonth] = useState('');
+  const [internalFilterMonth, setInternalFilterMonth] = useState(() => getLocalDateStr().slice(0, 7));
+  const filterMonth = controlledFilterMonth !== undefined ? controlledFilterMonth : internalFilterMonth;
+  const setFilterMonth = (val: string) => {
+    if (onFilterMonthChange) onFilterMonthChange(val);
+    else setInternalFilterMonth(val);
+  };
+
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingOrigAmount, setEditingOrigAmount] = useState<number | null>(null);
   const [editingOrigDate, setEditingOrigDate] = useState<string>('');
@@ -74,11 +84,13 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const filteredExpenses = expenses.filter(e => {
-    if (filterMonth && (!e.date || !e.date.startsWith(filterMonth))) return false;
+    const d = normalizeIsoDateStr(e.date);
+    if (filterMonth && (!d || !d.startsWith(filterMonth))) return false;
     return true;
   });
 
   const totalExpense = filteredExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+  const periodLabel = formatPeriodHeader(undefined, undefined, filterMonth);
 
   const resetForm = () => {
     setEditingId(null);
@@ -169,31 +181,25 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
         {/* Expenses List Section */}
         <div className="space-y-2">
           <div className="flex justify-between items-center flex-wrap gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                 Recent Expense Entries
               </h4>
+              <span className="text-[11px] font-bold text-slate-300 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded-lg">
+                {periodLabel}
+              </span>
               <span className="text-xs text-rose-400 font-black font-tabular">
                 Total: {formatCurrency(totalExpense)} ({filteredExpenses.length} Entries)
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <span className="text-xs text-slate-400 font-bold">Month:</span>
               <input
                 type="month"
                 value={filterMonth}
                 onChange={e => setFilterMonth(e.target.value)}
-                className="bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs text-white font-bold focus:outline-none"
+                className="bg-slate-950 border border-slate-700/80 rounded-lg px-2 py-1 text-xs text-white font-bold focus:outline-none focus:border-rose-500"
               />
-              {filterMonth && (
-                <button
-                  type="button"
-                  onClick={() => setFilterMonth('')}
-                  className="text-xs text-slate-400 hover:text-white px-2 py-1 bg-slate-800 rounded-lg"
-                >
-                  All
-                </button>
-              )}
             </div>
           </div>
 
@@ -313,7 +319,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               </label>
               <input
                 type="number"
-                min={editingOrigAmount === 0 ? '0' : '1'}
+                min={editingOrigAmount === 0 ? '0' : '0.01'}
                 step="any"
                 required
                 disabled={Boolean(editingId && editingOrigDate && !isDateTodayOrYesterday(editingOrigDate))}
