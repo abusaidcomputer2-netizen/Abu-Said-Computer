@@ -212,7 +212,7 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
                   </tr>
                 ) : (
                   purchases.map((p, idx) => (
-                    <tr key={idx} className="hover:bg-slate-900/60 transition">
+                    <tr key={p.id || p.rowId || idx} className="hover:bg-slate-900/60 transition">
                       <td className="p-3 text-center font-bold text-slate-500">{idx + 1}</td>
                       <td className="p-3 text-slate-400 whitespace-nowrap">{formatDateDisplay(p.date)}</td>
                       <td className="p-3 font-bold text-white">{p.product}</td>

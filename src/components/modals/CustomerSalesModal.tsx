@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, TrendingUp, Printer, Search, Users, FileText, Phone } from 'lucide-react';
 import { SaleRecord, Customer } from '../../types';
-import { formatCurrency, formatDateDisplay, resolveCustomerAddress, getBDNow, getSalePaidAmount } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, resolveCustomerAddress, getBDNow, getSalePaidAmount, normalizeIsoDateStr } from '../../utils/helpers';
 
 interface CustomerSalesModalProps {
   sales: SaleRecord[];
@@ -50,12 +50,23 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
     }
   };
 
+  const [selectedCustName, selectedCustPhone = ''] = selectedCustomer
+    ? selectedCustomer.split('::')
+    : ['', ''];
+  const normSelPhone = selectedCustPhone.replace(/[\s\-\(\)]/g, '');
+
   // Filter sales
   const filteredSales = sales.filter(s => {
-    const d = (s.rawDate || s.date || '').slice(0, 10);
-    if (startDate && d < startDate) return false;
-    if (endDate && d > endDate) return false;
-    if (selectedCustomer && (s.customer || '').trim().toLowerCase() !== selectedCustomer.trim().toLowerCase()) return false;
+    const d = normalizeIsoDateStr(s.rawDate || s.date);
+    if (startDate && (!d || d < startDate)) return false;
+    if (endDate && (!d || d > endDate)) return false;
+    if (selectedCustomer) {
+      if ((s.customer || '').trim().toLowerCase() !== selectedCustName.trim().toLowerCase()) return false;
+      if (normSelPhone) {
+        const sPhoneNorm = (s.phone || '').replace(/[\s\-\(\)]/g, '');
+        if (sPhoneNorm && sPhoneNorm !== normSelPhone) return false;
+      }
+    }
 
     if (search) {
       const q = search.toLowerCase();
@@ -67,10 +78,22 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
     return true;
   });
 
+  // Detect customer names that appear with multiple distinct phone numbers
+  const phonesByName: Record<string, Set<string>> = {};
+  filteredSales.forEach(s => {
+    const rawName = (s.customer || 'Cash Customer').trim() || 'Cash Customer';
+    const normP = (s.phone || '').trim().replace(/[\s\-\(\)]/g, '');
+    if (!normP) return;
+    const nl = rawName.toLowerCase();
+    if (!phonesByName[nl]) phonesByName[nl] = new Set();
+    phonesByName[nl].add(normP);
+  });
+
   // Aggregate by customer
   const custMap: Record<string, {
     name: string;
     phone: string;
+    rawPhone: string;
     address: string;
     memoCount: number;
     totalPurchased: number;
@@ -81,21 +104,27 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
 
   filteredSales.forEach(s => {
     const rawName = (s.customer || 'Cash Customer').trim() || 'Cash Customer';
-    const key = rawName.toLowerCase();
+    const nl = rawName.toLowerCase();
+    const cleanPhone = (s.phone || '').trim();
+    const normP = cleanPhone.replace(/[\s\-\(\)]/g, '');
+    const hasMultiplePhones = (phonesByName[nl]?.size || 0) > 1;
+    const key = hasMultiplePhones && normP ? `${nl}::${normP}` : nl;
+    const saleIsoDate = normalizeIsoDateStr(s.rawDate || s.date);
+
     if (!custMap[key]) {
-      const cleanPhone = (s.phone || '').trim();
-      const matched = (cleanPhone ? customers.find(c => (c.phone || '').trim() === cleanPhone) : null)
-        || customers.find(c => c.name.trim().toLowerCase() === key);
-      const isCash = key === 'cash customer';
+      const matched = (normP ? customers.find(c => (c.phone || '').replace(/[\s\-\(\)]/g, '') === normP) : null)
+        || customers.find(c => c.name.trim().toLowerCase() === nl);
+      const isCash = nl === 'cash customer';
       custMap[key] = {
         name: rawName,
-        phone: s.phone || matched?.phone || '--',
+        phone: cleanPhone || matched?.phone || '--',
+        rawPhone: cleanPhone || matched?.phone || '',
         address: isCash ? '--' : (s.address || resolveCustomerAddress(rawName, matched?.address)),
         memoCount: 0,
         totalPurchased: 0,
         totalPaid: 0,
         totalDue: 0,
-        lastPurchaseDate: s.rawDate || s.date
+        lastPurchaseDate: saleIsoDate
       };
     }
 
@@ -103,8 +132,8 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
     custMap[key].totalPurchased += s.grandTotal || 0;
     custMap[key].totalPaid += getSalePaidAmount(s);
     custMap[key].totalDue += s.due || 0;
-    if ((s.rawDate || s.date) >= custMap[key].lastPurchaseDate) {
-      custMap[key].lastPurchaseDate = s.rawDate || s.date;
+    if (saleIsoDate && (!custMap[key].lastPurchaseDate || saleIsoDate >= custMap[key].lastPurchaseDate)) {
+      custMap[key].lastPurchaseDate = saleIsoDate;
     }
   });
 
@@ -199,14 +228,22 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
                 className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs text-white font-semibold focus:outline-none"
               >
                 <option value="">All Customers</option>
-                {selectedCustomer && !customers.some(c => c.name.trim().toLowerCase() === selectedCustomer.trim().toLowerCase()) && (
-                  <option value={selectedCustomer}>{selectedCustomer}</option>
-                )}
-                {customers.map(c => (
-                  <option key={c.id} value={c.name}>
-                    {c.name}
+                {selectedCustomer && !customers.some(c =>
+                  c.name.trim().toLowerCase() === selectedCustName.trim().toLowerCase() &&
+                  (!normSelPhone || (c.phone || '').replace(/[\s\-\(\)]/g, '') === normSelPhone)
+                ) && (
+                  <option value={selectedCustomer}>
+                    {selectedCustName}{selectedCustPhone ? ` (${selectedCustPhone})` : ''}
                   </option>
-                ))}
+                )}
+                {customers.map(c => {
+                  const val = c.phone ? `${c.name}::${c.phone}` : c.name;
+                  return (
+                    <option key={c.id} value={val}>
+                      {c.name}{c.phone ? ` (${c.phone})` : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -332,7 +369,7 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedCustomer(c.name);
+                              setSelectedCustomer(c.rawPhone ? `${c.name}::${c.rawPhone}` : c.name);
                               setViewMode('detailed');
                             }}
                             className="px-2 py-1 bg-cyan-600/20 hover:bg-cyan-600 text-cyan-300 hover:text-white rounded-lg text-xs font-bold transition"
@@ -386,7 +423,7 @@ export const CustomerSalesModal: React.FC<CustomerSalesModalProps> = ({
                         <td className="p-3 text-right font-black text-emerald-400 font-tabular">
                           {formatCurrency(s.grandTotal)}
                         </td>
-                        <td className="p-3 text-right text-emerald-300 font-tabular">{formatCurrency(s.paid)}</td>
+                        <td className="p-3 text-right text-emerald-300 font-tabular">{formatCurrency(getSalePaidAmount(s))}</td>
                         <td className={`p-3 text-right font-tabular ${s.due > 0 ? 'text-rose-400 font-bold' : 'text-slate-400'}`}>
                           {formatCurrency(s.due)}
                         </td>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, BookMarked, Printer, HandCoins, Check, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import { CustomerDueSummary, DueRecord, SaleRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, getLocalDateStr, cleanDueDescription, isDateFuture } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, getLocalDateStr, cleanDueDescription, isDateFuture, normalizeIsoDateStr } from '../../utils/helpers';
 
 interface DueLedgerModalProps {
   dueRecords: DueRecord[];
@@ -63,7 +63,7 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
       const matchId = (r.id || '').toLowerCase().includes(q);
       if (!matchName && !matchPhone && !matchDesc && !matchId) return false;
     }
-    const dt = (r.date || '').slice(0, 10);
+    const dt = normalizeIsoDateStr(r.date);
     if (filterMonth && (!dt || !dt.startsWith(filterMonth))) return false;
     if (filterStartDate && (!dt || dt < filterStartDate)) return false;
     if (filterEndDate && (!dt || dt > filterEndDate)) return false;
@@ -93,9 +93,13 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
       return;
     }
     const [custName, custPhone] = val.split('::');
+    const normCustPhone = (custPhone || '').replace(/[\s\-\(\)]/g, '');
     setPaymentCustomer(custName);
     const m = custPhone !== undefined
-      ? customerSummaries.find(c => c.name.toLowerCase() === custName.toLowerCase() && (c.phone || '') === custPhone)
+      ? customerSummaries.find(c =>
+          c.name.toLowerCase() === custName.toLowerCase() &&
+          (c.phone || '').replace(/[\s\-\(\)]/g, '') === normCustPhone
+        )
       : customerSummaries.find(c => c.name.toLowerCase() === custName.toLowerCase());
     if (m) {
       setPaymentPhone(m.phone || '');
@@ -147,11 +151,13 @@ export const DueLedgerModal: React.FC<DueLedgerModalProps> = ({
     onOpenLedgerPrint(`${r.customer}::${r.phone || ''}`, filterStartDate, filterEndDate, filterMonth);
   };
 
+  const normPaymentPhone = (paymentPhone || '').replace(/[\s\-\(\)]/g, '');
   const selectedPaymentSummary = paymentCustomer
-    ? customerSummaries.find(c =>
-        c.name.toLowerCase() === paymentCustomer.toLowerCase() &&
-        (!paymentPhone || !c.phone || c.phone.trim() === paymentPhone.trim())
-      )
+    ? customerSummaries.find(c => {
+        if (c.name.toLowerCase() !== paymentCustomer.toLowerCase()) return false;
+        const csPhoneNorm = (c.phone || '').replace(/[\s\-\(\)]/g, '');
+        return !normPaymentPhone || !csPhoneNorm || csPhoneNorm === normPaymentPhone;
+      })
     : null;
 
   const handlePaymentSubmit = async (e: React.FormEvent) => {

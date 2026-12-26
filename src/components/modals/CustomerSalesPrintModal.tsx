@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Printer, TrendingUp, Users, FileText } from 'lucide-react';
 import { SaleRecord, Customer } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader, resolveCustomerAddress, getSalePaidAmount } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader, resolveCustomerAddress, getSalePaidAmount, normalizeIsoDateStr } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface CustomerSalesPrintModalProps {
@@ -25,19 +25,38 @@ export const CustomerSalesPrintModal: React.FC<CustomerSalesPrintModalProps> = (
 }) => {
   const [selectedCust, setSelectedCust] = useState(filterCustomer || '');
   const isSingle = Boolean(selectedCust && selectedCust.trim() !== '');
+  const [selectedCustName, selectedCustPhone = ''] = isSingle ? selectedCust.split('::') : ['', ''];
+  const normSelPhone = selectedCustPhone.replace(/[\s\-\(\)]/g, '');
 
   const [viewMode, setViewMode] = useState<'summary' | 'detailed'>(isSingle ? 'detailed' : 'summary');
   const nowFormatted = formatInvoicePrintTimestamp(new Date());
 
   // Filter sales by customer and date range
   const filteredSales = sales.filter(s => {
-    if (isSingle && (s.customer || '').trim().toLowerCase() !== selectedCust.trim().toLowerCase()) {
-      return false;
+    if (isSingle) {
+      if ((s.customer || '').trim().toLowerCase() !== selectedCustName.trim().toLowerCase()) {
+        return false;
+      }
+      if (normSelPhone) {
+        const sPhoneNorm = (s.phone || '').replace(/[\s\-\(\)]/g, '');
+        if (sPhoneNorm && sPhoneNorm !== normSelPhone) return false;
+      }
     }
-    const d = (s.rawDate || s.date || '').slice(0, 10);
+    const d = normalizeIsoDateStr(s.rawDate || s.date);
     if (startDate && (!d || d < startDate)) return false;
     if (endDate && (!d || d > endDate)) return false;
     return true;
+  });
+
+  // Detect multiple phones per customer name to avoid colliding distinct customers with identical names
+  const phonesByName: Record<string, Set<string>> = {};
+  filteredSales.forEach(s => {
+    const rawName = (s.customer || 'Cash Customer').trim() || 'Cash Customer';
+    const normP = (s.phone || '').trim().replace(/[\s\-\(\)]/g, '');
+    if (!normP) return;
+    const nl = rawName.toLowerCase();
+    if (!phonesByName[nl]) phonesByName[nl] = new Set();
+    phonesByName[nl].add(normP);
   });
 
   // Aggregate by customer
@@ -57,15 +76,19 @@ export const CustomerSalesPrintModal: React.FC<CustomerSalesPrintModalProps> = (
 
   filteredSales.forEach(s => {
     const rawName = (s.customer || 'Cash Customer').trim() || 'Cash Customer';
-    const key = rawName.toLowerCase();
+    const nl = rawName.toLowerCase();
+    const cleanPhone = (s.phone || '').trim();
+    const normP = cleanPhone.replace(/[\s\-\(\)]/g, '');
+    const hasMultiplePhones = (phonesByName[nl]?.size || 0) > 1;
+    const key = hasMultiplePhones && normP ? `${nl}::${normP}` : nl;
+
     if (!custMap[key]) {
-      const cleanPhone = (s.phone || '').trim();
-      const matched = (cleanPhone ? customers.find(c => (c.phone || '').trim() === cleanPhone) : null)
-        || customers.find(c => c.name.trim().toLowerCase() === key);
-      const isCash = key === 'cash customer';
+      const matched = (normP ? customers.find(c => (c.phone || '').replace(/[\s\-\(\)]/g, '') === normP) : null)
+        || customers.find(c => c.name.trim().toLowerCase() === nl);
+      const isCash = nl === 'cash customer';
       custMap[key] = {
         name: rawName,
-        phone: s.phone || matched?.phone || '--',
+        phone: cleanPhone || matched?.phone || '--',
         address: isCash ? '--' : (s.address || resolveCustomerAddress(rawName, matched?.address)),
         memoCount: 0,
         totalPurchased: 0,
@@ -86,21 +109,48 @@ export const CustomerSalesPrintModal: React.FC<CustomerSalesPrintModalProps> = (
 
   const summaries = Object.values(custMap).sort((a, b) => b.totalPurchased - a.totalPurchased);
   const targetCust = isSingle
-    ? summaries[0] || {
-        name: selectedCust,
-        phone: customers.find(c => c.name.toLowerCase() === selectedCust.toLowerCase())?.phone || '--',
-        address: resolveCustomerAddress(selectedCust, customers.find(c => c.name.toLowerCase() === selectedCust.toLowerCase())?.address),
-        memoCount: 0,
-        totalPurchased: 0,
-        totalPaid: 0,
-        totalDue: 0
-      }
+    ? summaries[0] || (() => {
+        const matched = (normSelPhone ? customers.find(c => (c.phone || '').replace(/[\s\-\(\)]/g, '') === normSelPhone) : null)
+          || customers.find(c => c.name.trim().toLowerCase() === selectedCustName.trim().toLowerCase());
+        return {
+          name: selectedCustName,
+          phone: selectedCustPhone || matched?.phone || '--',
+          address: resolveCustomerAddress(selectedCustName, matched?.address),
+          memoCount: 0,
+          totalPurchased: 0,
+          totalPaid: 0,
+          totalDue: 0
+        };
+      })()
     : null;
 
   const periodLabel = startDate || endDate ? formatPeriodHeader(startDate, endDate) : 'All Time Records';
 
-  // Distinct customer names for dropdown
-  const allCustomerNames = Array.from(new Set(sales.map(s => s.customer).filter(Boolean))).sort();
+  // Distinct customer entries for dropdown (include phone when multiple customers share a name)
+  const allNamesPhoneSet: Record<string, Set<string>> = {};
+  sales.forEach(s => {
+    const nm = (s.customer || '').trim();
+    const ph = (s.phone || '').trim().replace(/[\s\-\(\)]/g, '');
+    if (!nm || !ph) return;
+    const nl = nm.toLowerCase();
+    if (!allNamesPhoneSet[nl]) allNamesPhoneSet[nl] = new Set();
+    allNamesPhoneSet[nl].add(ph);
+  });
+  const custOptionMap = new Map<string, { value: string; label: string }>();
+  sales.forEach(s => {
+    const nm = (s.customer || '').trim();
+    if (!nm) return;
+    const ph = (s.phone || '').trim();
+    const normP = ph.replace(/[\s\-\(\)]/g, '');
+    const nl = nm.toLowerCase();
+    const multi = (allNamesPhoneSet[nl]?.size || 0) > 1;
+    const val = multi && ph ? `${nm}::${ph}` : nm;
+    const mapKey = multi && normP ? `${nl}::${normP}` : nl;
+    if (!custOptionMap.has(mapKey)) {
+      custOptionMap.set(mapKey, { value: val, label: multi && ph ? `${nm} (${ph})` : nm });
+    }
+  });
+  const allCustomerOptions = Array.from(custOptionMap.values()).sort((a, b) => a.label.localeCompare(b.label));
 
   return (
     <div className="print-modal-backdrop fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 print:p-0 print:m-0 print:bg-white print:static print:block">
@@ -122,10 +172,15 @@ export const CustomerSalesPrintModal: React.FC<CustomerSalesPrintModalProps> = (
               }}
               className="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
             >
-              <option value="">All Customers ({allCustomerNames.length})</option>
-              {allCustomerNames.map(name => (
-                <option key={name} value={name}>
-                  {name}
+              <option value="">All Customers ({allCustomerOptions.length})</option>
+              {isSingle && !allCustomerOptions.some(o => o.value === selectedCust) && (
+                <option value={selectedCust}>
+                  {selectedCustName}{selectedCustPhone ? ` (${selectedCustPhone})` : ''}
+                </option>
+              )}
+              {allCustomerOptions.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
@@ -374,7 +429,7 @@ export const CustomerSalesPrintModal: React.FC<CustomerSalesPrintModalProps> = (
                           {formatCurrency(s.grandTotal)}
                         </td>
                         <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-right border-r border-slate-200 font-medium text-slate-800 font-tabular">
-                          {formatCurrency(s.paid)}
+                          {formatCurrency(getSalePaidAmount(s))}
                         </td>
                         <td className="py-2.5 px-3 print:py-2 print:px-2.5 text-right font-black text-rose-700 font-tabular">
                           {s.due > 0 ? formatCurrency(s.due) : '-'}

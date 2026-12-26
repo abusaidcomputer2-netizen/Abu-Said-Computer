@@ -18,7 +18,7 @@ import {
   Eye
 } from 'lucide-react';
 import { CashClosingRecord, SaleRecord, ExpenseRecord, DueRecord, DenominationCounts } from '../../types';
-import { formatCurrency, formatDateDisplay, getLocalDateStr, getBDNow, getSalePaidAmount } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, getLocalDateStr, getBDNow, getSalePaidAmount, normalizeIsoDateStr } from '../../utils/helpers';
 
 interface CashClosingModalProps {
   cashClosings: CashClosingRecord[];
@@ -73,12 +73,12 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
 
   // Check if a saved record exists for currently selected date
   const existingSaved = useMemo(() => {
-    return cashClosings.find(c => c.date === closingDate);
+    return cashClosings.find(c => normalizeIsoDateStr(c.date) === closingDate);
   }, [cashClosings, closingDate]);
 
   // System Inflow & Outflows calculated from live sales/dues/expenses for this date
   const dateSales = useMemo(() => {
-    return sales.filter(s => (s.rawDate || s.date || '').slice(0, 10) === closingDate);
+    return sales.filter(s => normalizeIsoDateStr(s.rawDate || s.date) === closingDate);
   }, [sales, closingDate]);
 
   const liveSalesInflow = useMemo(() => {
@@ -86,7 +86,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
   }, [dateSales]);
 
   const dateDues = useMemo(() => {
-    return dueRecords.filter(d => (d.date || '').slice(0, 10) === closingDate && (d.paid || 0) > 0);
+    return dueRecords.filter(d => normalizeIsoDateStr(d.date) === closingDate && (d.paid || 0) > 0);
   }, [dueRecords, closingDate]);
 
   const liveDueInflow = useMemo(() => {
@@ -96,7 +96,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
   const liveTotalInflow = liveSalesInflow + liveDueInflow;
 
   const dateExpenses = useMemo(() => {
-    return expenses.filter(e => (e.date || '').slice(0, 10) === closingDate);
+    return expenses.filter(e => normalizeIsoDateStr(e.date) === closingDate);
   }, [expenses, closingDate]);
 
   const dateCashExpenses = useMemo(() => {
@@ -122,7 +122,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
 
     let priorSalesCash = 0;
     sales.forEach(s => {
-      const dt = (s.rawDate || s.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(s.rawDate || s.date);
       if (dt.startsWith(monthPrefix) && dt < closingDate) {
         priorSalesCash += getSalePaidAmount(s);
       }
@@ -130,7 +130,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
 
     let priorDueCash = 0;
     dueRecords.forEach(d => {
-      const dt = (d.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(d.date);
       if (dt.startsWith(monthPrefix) && dt < closingDate && (d.paid || 0) > 0) {
         priorDueCash += Number(d.paid) || 0;
       }
@@ -138,7 +138,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
 
     let priorExpenses = 0;
     expenses.forEach(e => {
-      const dt = (e.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(e.date);
       if (dt.startsWith(monthPrefix) && dt < closingDate) {
         priorExpenses += Number(e.amount) || 0;
       }
@@ -159,7 +159,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
     const dateSet = new Set<string>();
 
     sales.forEach(s => {
-      const dt = (s.rawDate || s.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(s.rawDate || s.date);
       if (dt.startsWith(monthPrefix) && dt > closingDate) {
         inflowTotal += getSalePaidAmount(s);
         count++;
@@ -167,7 +167,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
       }
     });
     dueRecords.forEach(d => {
-      const dt = (d.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(d.date);
       if (dt.startsWith(monthPrefix) && dt > closingDate && (Number(d.paid) || 0) > 0) {
         inflowTotal += Number(d.paid) || 0;
         count++;
@@ -175,7 +175,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
       }
     });
     expenses.forEach(e => {
-      const dt = (e.date || '').slice(0, 10);
+      const dt = normalizeIsoDateStr(e.date);
       if (dt.startsWith(monthPrefix) && dt > closingDate && (Number(e.amount) || 0) > 0) {
         expenseTotal += Number(e.amount) || 0;
         count++;
@@ -432,16 +432,22 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                       {closingDate &&
                         closingDate !== todayStr &&
                         closingDate !== yesterdayStr &&
-                        !cashClosings.some(c => c.date === closingDate) && (
+                        !cashClosings.some(c => normalizeIsoDateStr(c.date) === closingDate) && (
                           <option value={closingDate}>📅 {closingDate} (No Saved Closing)</option>
                         )}
                       {cashClosings
-                        .filter(c => c.date !== todayStr && c.date !== yesterdayStr)
-                        .map(c => (
-                          <option key={c.id || c.date} value={c.date}>
-                            {c.date} • {c.status} ({formatCurrency(c.actualCash)})
-                          </option>
-                        ))}
+                        .filter(c => {
+                          const cd = normalizeIsoDateStr(c.date);
+                          return cd !== todayStr && cd !== yesterdayStr;
+                        })
+                        .map(c => {
+                          const cd = normalizeIsoDateStr(c.date) || c.date;
+                          return (
+                            <option key={c.id || cd} value={cd}>
+                              {cd} • {c.status} ({formatCurrency(c.actualCash)})
+                            </option>
+                          );
+                        })}
                     </select>
                   </div>
                 )}
@@ -853,23 +859,24 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                       </tr>
                     ) : (
                       cashClosings.map(c => {
-                        const isThisEditable = c.date === todayStr || c.date === yesterdayStr;
+                        const cd = normalizeIsoDateStr(c.date) || c.date;
+                        const isThisEditable = cd === todayStr || cd === yesterdayStr;
                         return (
                           <tr 
-                            key={c.id || c.date}
+                            key={c.id || cd}
                             className={`hover:bg-slate-900/60 transition ${
-                              c.date === closingDate ? 'bg-emerald-500/10' : ''
+                              cd === closingDate ? 'bg-emerald-500/10' : ''
                             }`}
                           >
                             <td className="py-3 px-4 font-bold text-white whitespace-nowrap">
                               <div className="flex items-center gap-1.5">
-                                <span>{c.date}</span>
-                                {c.date === todayStr && (
+                                <span>{cd}</span>
+                                {cd === todayStr && (
                                   <span className="px-1.5 py-0.2 rounded text-[9px] bg-emerald-500/20 text-emerald-300 font-black">
                                     Today
                                   </span>
                                 )}
-                                {c.date === yesterdayStr && (
+                                {cd === yesterdayStr && (
                                   <span className="px-1.5 py-0.2 rounded text-[9px] bg-blue-500/20 text-blue-300 font-black">
                                     Yesterday
                                   </span>
@@ -900,7 +907,7 @@ export const CashClosingModal: React.FC<CashClosingModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setClosingDate(c.date);
+                                    setClosingDate(cd);
                                     setActiveTab('form');
                                   }}
                                   className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"

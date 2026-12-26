@@ -214,7 +214,10 @@ function serializeCustomer(c: Customer) {
 
 function serializeSale(s: SaleRecord) {
   const grand = nonNeg(s.grandTotal, 0);
-  const paid = Math.min(grand, nonNeg(s.paid, 0));
+  const rawPaid = (s.paid === undefined || s.paid === null || Number.isNaN(Number(s.paid)))
+    ? Math.max(0, grand - nonNeg(s.due, 0))
+    : nonNeg(s.paid, 0);
+  const paid = Math.min(grand, rawPaid);
   const due = Math.min(grand, nonNeg(s.due, Math.max(0, grand - paid)));
   const rawDate = trunc(s.rawDate || s.date || getLocalDateStr(), 30);
   const items =
@@ -371,8 +374,10 @@ async function upsertDoc(
     }
   } catch (err) {
     // Fallback if document actually existed remotely before local knownDocIds tracked it
+    const errCode = (err as any)?.code || '';
     const msg = err instanceof Error ? err.message : String(err);
-    if (!knownDocIds[colName]?.has(safeId) && msg.includes('PERMISSION_DENIED')) {
+    const isPermDenied = errCode === 'permission-denied' || msg.includes('PERMISSION_DENIED') || msg.toLowerCase().includes('permission');
+    if (!knownDocIds[colName]?.has(safeId) && isPermDenied) {
       try {
         await updateDoc(ref, {
           ...data,
@@ -742,7 +747,9 @@ export function subscribeToShopCloud(handlers: CloudRealtimeHandlers): () => voi
       subtotal: Number(d.subtotal) || 0,
       discount: Number(d.discount) || 0,
       grandTotal: Number(d.grandTotal) || 0,
-      paid: Number(d.paid) || 0,
+      paid: (d.paid === undefined || d.paid === null || Number.isNaN(Number(d.paid)))
+        ? Math.max(0, (Number(d.grandTotal) || 0) - (Number(d.due) || 0))
+        : (Number(d.paid) || 0),
       due: Number(d.due) || 0,
       items: Array.isArray(d.items) ? d.items : [],
     }),

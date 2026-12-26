@@ -307,7 +307,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
               </label>
               <div className="w-full bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-center font-bold text-blue-300 flex items-center justify-center gap-1 cursor-not-allowed select-none">
                 <span>
-                  {editingId
+                  {normalizeCategory(category) !== 'Stationery Products'
+                    ? '∞ Unlimited (Service)'
+                    : editingId
                     ? (stockQty !== '' && stockQty !== null && stockQty !== undefined ? `${stockQty} Units` : '0 Units')
                     : '0 Units (Auto-increased via Purchases)'}
                 </span>

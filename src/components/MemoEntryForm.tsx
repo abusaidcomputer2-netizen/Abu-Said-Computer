@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FileText, Plus, Trash2, X, Check, ShoppingBag } from 'lucide-react';
 import { Customer, Product, SaleItem, SaleRecord, Category, CustomerDueSummary } from '../types';
-import { formatCurrency, normalizeCategory, isDateTodayOrYesterday } from '../utils/helpers';
+import { formatCurrency, normalizeCategory, isDateTodayOrYesterday, getSalePaidAmount } from '../utils/helpers';
 
 interface MemoEntryFormProps {
   products: Product[];
@@ -92,7 +92,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
       );
       setWorkDesc(editingSale.desc || '');
       setDiscount(editingSale.discount || 0);
-      setPaid(String(editingSale.paid));
+      setPaid(String(getSalePaidAmount(editingSale)));
       setIsPaidAuto(false);
 
       if (editingSale.items && editingSale.items.length > 0) {
@@ -161,9 +161,10 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
       return;
     }
 
-    const curPhone = customerPhone.trim();
-    const found = customers.find(c => c.phone && c.phone.trim() === trimmed)
-      || (curPhone ? customers.find(c => c.name.toLowerCase() === trimmed && (c.phone || '').trim() === curPhone) : null)
+    const curPhoneNorm = customerPhone.trim().replace(/[\s\-\(\)]/g, '');
+    const trimmedPhoneNorm = trimmed.replace(/[\s\-\(\)]/g, '');
+    const found = (trimmedPhoneNorm ? customers.find(c => (c.phone || '').replace(/[\s\-\(\)]/g, '') === trimmedPhoneNorm) : null)
+      || (curPhoneNorm ? customers.find(c => c.name.toLowerCase() === trimmed && (c.phone || '').replace(/[\s\-\(\)]/g, '') === curPhoneNorm) : null)
       || customers.find(c => c.name.toLowerCase() === trimmed);
     if (found) {
       setCustomerName(found.name);
@@ -176,9 +177,9 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
 
   const handlePhoneChange = (val: string) => {
     setCustomerPhone(val);
-    const cleanPhone = val.trim();
-    if (cleanPhone.length >= 6) {
-      const match = customers.find(c => c.phone && c.phone.trim() === cleanPhone);
+    const cleanPhoneNorm = val.trim().replace(/[\s\-\(\)]/g, '');
+    if (cleanPhoneNorm.length >= 6) {
+      const match = customers.find(c => c.phone && c.phone.replace(/[\s\-\(\)]/g, '') === cleanPhoneNorm);
       if (match) {
         if (!customerName || customerName.trim() === '' || customerName.toLowerCase() === 'cash customer') {
           setCustomerName(match.name);
@@ -369,7 +370,7 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
   const isPaidExceedingTotal = paidVal > grandTotal + 0.001;
   const isOldMemoEdit = Boolean(editingSale && !isDateTodayOrYesterday(editingSale.rawDate || editingSale.date));
   const origGrandTotal = editingSale ? Math.round((editingSale.grandTotal || 0) * 100) / 100 : 0;
-  const origPaidAmount = editingSale ? Math.round((editingSale.paid || 0) * 100) / 100 : 0;
+  const origPaidAmount = editingSale ? Math.round(getSalePaidAmount(editingSale) * 100) / 100 : 0;
   const isOldMemoAmountMismatch = isOldMemoEdit && Math.abs(Math.round(grandTotal) - origGrandTotal) > 0.01;
 
   const hasOutOfStockStationery = (() => {
@@ -460,7 +461,11 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
         const byPhone = customers.find(c => (c.phone || '').replace(/[\s\-\(\)]/g, '') === normFinalPhone);
         if (byPhone) return byPhone;
       }
-      return customers.find(c => c.name.toLowerCase() === finalCustName.toLowerCase());
+      return customers.find(c => {
+        if (c.name.toLowerCase() !== finalCustName.toLowerCase()) return false;
+        const cPhoneNorm = (c.phone || '').replace(/[\s\-\(\)]/g, '');
+        return !normFinalPhone || !cPhoneNorm || cPhoneNorm === normFinalPhone;
+      });
     };
 
     // Mobile no and address are ONLY mandatory for Due (বাকী) customers!
@@ -531,14 +536,14 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
 
   const currentCustomerDue = (() => {
     const nameTrimmed = (customerName || '').trim().toLowerCase();
-    const phoneTrimmed = (customerPhone || '').trim();
-    if (!nameTrimmed && !phoneTrimmed) return 0;
+    const phoneNorm = (customerPhone || '').trim().replace(/[\s\-\(\)]/g, '');
+    if (!nameTrimmed && !phoneNorm) return 0;
 
     let rawDue = 0;
 
-    // 1. Prefer exact phone match if phone is entered
-    if (phoneTrimmed) {
-      const byPhoneSummary = customerSummaries.find(cs => cs.phone && cs.phone.trim() === phoneTrimmed);
+    // 1. Prefer exact normalized phone match if phone is entered
+    if (phoneNorm) {
+      const byPhoneSummary = customerSummaries.find(cs => cs.phone && cs.phone.replace(/[\s\-\(\)]/g, '') === phoneNorm);
       if (byPhoneSummary) rawDue = byPhoneSummary.netBalance || 0;
     }
 
@@ -546,7 +551,8 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
     if (rawDue === 0) {
       const summary = customerSummaries.find(cs => {
         if (!nameTrimmed || cs.name.toLowerCase() !== nameTrimmed) return false;
-        if (phoneTrimmed && cs.phone && cs.phone.trim() !== phoneTrimmed) return false;
+        const csPhoneNorm = (cs.phone || '').replace(/[\s\-\(\)]/g, '');
+        if (phoneNorm && csPhoneNorm && csPhoneNorm !== phoneNorm) return false;
         return true;
       });
       if (summary) rawDue = summary.netBalance || 0;
@@ -554,16 +560,22 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
 
     // 3. Match via customer directory
     if (rawDue === 0) {
-      const matchedCustomer = (phoneTrimmed
-        ? customers.find(c => c.phone && c.phone.trim() === phoneTrimmed)
+      const matchedCustomer = (phoneNorm
+        ? customers.find(c => c.phone && c.phone.replace(/[\s\-\(\)]/g, '') === phoneNorm)
         : null)
-        || customers.find(c => nameTrimmed && c.name.toLowerCase() === nameTrimmed);
+        || customers.find(c => {
+          if (!nameTrimmed || c.name.toLowerCase() !== nameTrimmed) return false;
+          const cPhoneNorm = (c.phone || '').replace(/[\s\-\(\)]/g, '');
+          return !phoneNorm || !cPhoneNorm || cPhoneNorm === phoneNorm;
+        });
 
       if (matchedCustomer) {
-        const fallbackSummary = customerSummaries.find(cs =>
-          (matchedCustomer.phone && cs.phone && cs.phone.trim() === matchedCustomer.phone.trim()) ||
-          (cs.name.toLowerCase() === matchedCustomer.name.toLowerCase() && (!matchedCustomer.phone || !cs.phone))
-        );
+        const mcPhoneNorm = (matchedCustomer.phone || '').replace(/[\s\-\(\)]/g, '');
+        const fallbackSummary = customerSummaries.find(cs => {
+          const csPhoneNorm = (cs.phone || '').replace(/[\s\-\(\)]/g, '');
+          return (mcPhoneNorm && csPhoneNorm && csPhoneNorm === mcPhoneNorm) ||
+            (cs.name.toLowerCase() === matchedCustomer.name.toLowerCase() && (!mcPhoneNorm || !csPhoneNorm));
+        });
         if (fallbackSummary) rawDue = fallbackSummary.netBalance || 0;
       }
     }
@@ -571,10 +583,10 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
     // Exclude currently edited memo's due so it isn't double-counted as "Previous Due"
     if (editingSale && (editingSale.due || 0) > 0) {
       const editName = (editingSale.customer || '').trim().toLowerCase();
-      const editPhone = (editingSale.phone || '').trim();
+      const editPhoneNorm = (editingSale.phone || '').trim().replace(/[\s\-\(\)]/g, '');
       const sameCust =
-        (phoneTrimmed && editPhone && phoneTrimmed === editPhone) ||
-        (nameTrimmed && editName === nameTrimmed);
+        (phoneNorm && editPhoneNorm && phoneNorm === editPhoneNorm) ||
+        (nameTrimmed && editName === nameTrimmed && (!phoneNorm || !editPhoneNorm));
       if (sameCust) {
         rawDue = Math.max(0, rawDue - (editingSale.due || 0));
       }
@@ -635,9 +647,14 @@ export const MemoEntryForm: React.FC<MemoEntryFormProps> = ({
             />
             <datalist id="customerDatalist">
               {customers.map(c => {
+                const cPhoneNorm = (c.phone || '').replace(/[\s\-\(\)]/g, '');
                 const dueAmt = (
-                  (c.phone ? customerSummaries.find(cs => cs.phone && cs.phone.trim() === c.phone.trim()) : null)
-                  || customerSummaries.find(cs => cs.name.toLowerCase() === c.name.toLowerCase())
+                  (cPhoneNorm ? customerSummaries.find(cs => (cs.phone || '').replace(/[\s\-\(\)]/g, '') === cPhoneNorm) : null)
+                  || customerSummaries.find(cs => {
+                    if (cs.name.toLowerCase() !== c.name.toLowerCase()) return false;
+                    const csPhoneNorm = (cs.phone || '').replace(/[\s\-\(\)]/g, '');
+                    return !cPhoneNorm || !csPhoneNorm || csPhoneNorm === cPhoneNorm;
+                  })
                 )?.netBalance || 0;
                 return (
                   <option key={c.id} value={c.name}>

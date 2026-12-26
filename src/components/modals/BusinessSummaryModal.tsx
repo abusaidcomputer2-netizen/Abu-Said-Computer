@@ -94,7 +94,7 @@ export const BusinessSummaryModal: React.FC<BusinessSummaryModalProps> = ({
   let cashFromSales = 0;
 
   filteredSales.forEach(s => {
-    subtotal += s.subtotal || s.grandTotal;
+    subtotal += Number(s.subtotal) || Number(s.grandTotal) || 0;
     discounts += s.discount || 0;
     netSalesBilled += s.grandTotal;
     newDueBilled += s.due || 0;

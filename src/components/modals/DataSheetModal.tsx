@@ -15,7 +15,7 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import { SaleRecord, Customer, Product, ExpenseRecord, DueRecord } from '../../types';
-import { formatCurrency, formatRate, formatDateDisplay, getLocalDateStr } from '../../utils/helpers';
+import { formatCurrency, formatRate, formatDateDisplay, getLocalDateStr, getSalePaidAmount } from '../../utils/helpers';
 import * as XLSX from 'xlsx';
 
 interface DataSheetModalProps {
@@ -107,7 +107,7 @@ export const DataSheetModal: React.FC<DataSheetModalProps> = ({
           idx + 1,
           `AS-${s.invoiceNo}`,
           s.rawDate || s.date,
-          s.timestamp ? (s.timestamp.split(' ')[1] || '') : '',
+          s.timestamp ? (s.timestamp.match(/(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)/i)?.[1] || s.timestamp) : '',
           s.customer || 'Cash Customer',
           s.phone || '',
           s.address || '',
@@ -116,7 +116,7 @@ export const DataSheetModal: React.FC<DataSheetModalProps> = ({
           s.subtotal,
           s.discount,
           s.grandTotal,
-          s.paid,
+          getSalePaidAmount(s),
           s.due,
           s.user
         ])
@@ -208,7 +208,7 @@ export const DataSheetModal: React.FC<DataSheetModalProps> = ({
         idx + 1,
         `AS-${s.invoiceNo}`,
         s.rawDate || s.date,
-        s.timestamp ? (s.timestamp.split(' ')[1] || '') : '',
+        s.timestamp ? (s.timestamp.match(/(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)/i)?.[1] || s.timestamp) : '',
         s.customer || 'Cash Customer',
         s.phone || '',
         s.category,
@@ -216,7 +216,7 @@ export const DataSheetModal: React.FC<DataSheetModalProps> = ({
         s.subtotal,
         s.discount,
         s.grandTotal,
-        s.paid,
+        getSalePaidAmount(s),
         s.due,
         s.user
       ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','));
@@ -544,7 +544,7 @@ export const DataSheetModal: React.FC<DataSheetModalProps> = ({
                       <td className="p-2.5 text-right font-tabular">{formatCurrency(s.subtotal)}</td>
                       <td className="p-2.5 text-right font-tabular text-red-400">{s.discount > 0 ? `-${formatCurrency(s.discount)}` : '0'}</td>
                       <td className="p-2.5 text-right font-black font-tabular text-white">{formatCurrency(s.grandTotal)}</td>
-                      <td className="p-2.5 text-right font-black font-tabular text-emerald-400">{formatCurrency(s.paid)}</td>
+                      <td className="p-2.5 text-right font-black font-tabular text-emerald-400">{formatCurrency(getSalePaidAmount(s))}</td>
                       <td className="p-2.5 text-right font-black font-tabular text-rose-400">{s.due > 0 ? formatCurrency(s.due) : '-'}</td>
                       <td className="p-2.5 text-slate-400 text-[11px] font-semibold">{s.user}</td>
                     </tr>

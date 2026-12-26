@@ -105,10 +105,11 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const handleEdit = (exp: ExpenseRecord) => {
     setEditingId(exp.id);
     setEditingOrigAmount(exp.amount);
-    setEditingOrigDate(exp.date);
+    const normDate = normalizeIsoDateStr(exp.date) || exp.date;
+    setEditingOrigDate(normDate);
     setCategory(formatExpenseCategoryEn(exp.category));
     setAmount(String(exp.amount));
-    setDate(exp.date);
+    setDate(normDate);
     setDescription(exp.desc || '');
   };
 

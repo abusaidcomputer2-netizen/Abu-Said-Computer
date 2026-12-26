@@ -217,20 +217,21 @@ export function recalculateDueSummaries(dueRecords: any[] = []) {
   const phonesByName: Record<string, Set<string>> = {};
   dueRecords.forEach(d => {
     const cName = (d.customer || d.customer_name || '').trim();
-    const p = (d.phone || d.customer_phone || '').trim();
-    if (!cName || !p) return;
+    const normP = (d.phone || d.customer_phone || '').trim().replace(/[\s\-\(\)]/g, '');
+    if (!cName || !normP) return;
     const nl = cName.toLowerCase();
     if (!phonesByName[nl]) phonesByName[nl] = new Set();
-    phonesByName[nl].add(p);
+    phonesByName[nl].add(normP);
   });
 
   dueRecords.forEach(d => {
     const cName = (d.customer || d.customer_name || '').trim();
     if (!cName) return;
     const cPhone = (d.phone || d.customer_phone || '').trim();
+    const normP = cPhone.replace(/[\s\-\(\)]/g, '');
     const nl = cName.toLowerCase();
     const hasMultiplePhones = (phonesByName[nl]?.size || 0) > 1;
-    const key = hasMultiplePhones && cPhone ? `${nl}::${cPhone}` : nl;
+    const key = hasMultiplePhones && normP ? `${nl}::${normP}` : nl;
 
     if (!custDueMap[key]) {
       custDueMap[key] = {

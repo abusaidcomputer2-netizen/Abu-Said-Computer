@@ -109,22 +109,40 @@ export const formatMmmYyyy = (ym: string): string => {
 };
 
 export default function App() {
-  // Passwords Map State (Persists across restarts & offline)
+  // Passwords Map State (In-memory only — never persisted in browser storage)
   const [userPasswords, setUserPasswords] = useState<Record<string, string>>(() => {
-    const saved = localStorage.getItem('as_computer_user_passwords');
-    return saved ? JSON.parse(saved) : INITIAL_USER_PASSWORDS;
+    try {
+      localStorage.removeItem('as_computer_user_passwords');
+      localStorage.removeItem('as_computer_auth_user');
+    } catch {}
+    return INITIAL_USER_PASSWORDS;
   });
 
-  // Authentication State: Persists across reloads until user explicitly logs out
+  // Inactivity timeout: auto-logout only after 30 minutes idle (or when tab/browser is closed).
+  // Refreshing the page keeps the user logged in without asking for the password again.
+  const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
+
+  // Authentication State: Keep active session across page refreshes (sessionStorage only),
+  // automatically cleared when the tab/browser is closed, user logs out, or idle too long.
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     try {
-      const saved = localStorage.getItem('as_computer_auth_user');
-      return saved ? (JSON.parse(saved) as User) : null;
+      const saved = sessionStorage.getItem('as_computer_session_user');
+      if (!saved) return null;
+      const lastAct = Number(sessionStorage.getItem('as_computer_last_activity') || '0');
+      if (lastAct > 0 && Date.now() - lastAct > INACTIVITY_TIMEOUT_MS) {
+        sessionStorage.removeItem('as_computer_session_user');
+        sessionStorage.removeItem('as_computer_session_active');
+        sessionStorage.removeItem('as_computer_last_activity');
+        return null;
+      }
+      if (!lastAct) {
+        sessionStorage.setItem('as_computer_last_activity', String(Date.now()));
+      }
+      return JSON.parse(saved) as User;
     } catch {
       return null;
     }
   });
-  const [rememberDevice, setRememberDevice] = useState(true);
 
   const [loginUsername, setLoginUsername] = useState(() => {
     try {
@@ -540,8 +558,8 @@ export default function App() {
               if (refreshed && (refreshed.role !== currentUser.role || refreshed.permissions !== currentUser.permissions)) {
                 setCurrentUser(refreshed);
                 try {
-                  if (localStorage.getItem('as_computer_auth_user')) {
-                    localStorage.setItem('as_computer_auth_user', JSON.stringify(refreshed));
+                  if (sessionStorage.getItem('as_computer_session_user')) {
+                    sessionStorage.setItem('as_computer_session_user', JSON.stringify(refreshed));
                   }
                 } catch {}
               }
@@ -643,13 +661,15 @@ export default function App() {
           const data = JSON.parse(rawText);
           if (data.status === 'success' && data.user) {
             setCurrentUser(data.user);
+            setLoginPassword('');
             localStorage.setItem('as_computer_last_username', data.user.username);
-            if (rememberDevice) {
-              localStorage.setItem('as_computer_auth_user', JSON.stringify(data.user));
-            } else {
+            try {
               localStorage.removeItem('as_computer_auth_user');
-            }
+              localStorage.removeItem('as_computer_user_passwords');
+            } catch {}
+            sessionStorage.setItem('as_computer_session_user', JSON.stringify(data.user));
             sessionStorage.setItem('as_computer_session_active', 'true');
+            sessionStorage.setItem('as_computer_last_activity', String(Date.now()));
             void ensureAutoCloudSession();
             showToast(`Welcome back, ${data.user.username}!`, 'success');
             loggedIn = true;
@@ -679,13 +699,15 @@ export default function App() {
           };
 
           setCurrentUser(matchedUser);
+          setLoginPassword('');
           localStorage.setItem('as_computer_last_username', matchedUser.username);
-          if (rememberDevice) {
-            localStorage.setItem('as_computer_auth_user', JSON.stringify(matchedUser));
-          } else {
+          try {
             localStorage.removeItem('as_computer_auth_user');
-          }
+            localStorage.removeItem('as_computer_user_passwords');
+          } catch {}
+          sessionStorage.setItem('as_computer_session_user', JSON.stringify(matchedUser));
           sessionStorage.setItem('as_computer_session_active', 'true');
+          sessionStorage.setItem('as_computer_last_activity', String(Date.now()));
           void ensureAutoCloudSession();
           showToast(`Welcome back, ${matchedUser.username}!`, 'success');
           return;
@@ -733,7 +755,9 @@ export default function App() {
       [targetUsername.trim().toLowerCase()]: newPass.trim()
     };
     setUserPasswords(updated);
-    localStorage.setItem('as_computer_user_passwords', JSON.stringify(updated));
+    try {
+      localStorage.removeItem('as_computer_user_passwords');
+    } catch {}
     showToast(data?.message || `Password successfully updated for ${targetUsername}!`, 'success');
     if (!backendUnavailable) {
       await fetchBootstrapData();
@@ -745,9 +769,76 @@ export default function App() {
     setLoginPassword('');
     setActiveTab('dashboard');
     handleFilterToday();
-    localStorage.removeItem('as_computer_auth_user');
+    try {
+      localStorage.removeItem('as_computer_auth_user');
+      localStorage.removeItem('as_computer_user_passwords');
+      sessionStorage.removeItem('as_computer_session_user');
+      sessionStorage.removeItem('as_computer_session_active');
+      sessionStorage.removeItem('as_computer_last_activity');
+    } catch {}
     showToast('Logged out successfully', 'info');
   };
+
+  // Auto-logout only after prolonged inactivity (30 minutes); page refresh stays logged in
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let lastWrite = Date.now();
+    try {
+      if (!sessionStorage.getItem('as_computer_last_activity')) {
+        sessionStorage.setItem('as_computer_last_activity', String(lastWrite));
+      }
+    } catch {}
+
+    const checkInactivity = () => {
+      try {
+        const lastAct = Number(sessionStorage.getItem('as_computer_last_activity') || lastWrite);
+        if (Date.now() - lastAct > INACTIVITY_TIMEOUT_MS) {
+          setCurrentUser(null);
+          setLoginPassword('');
+          setActiveTab('dashboard');
+          sessionStorage.removeItem('as_computer_session_user');
+          sessionStorage.removeItem('as_computer_session_active');
+          sessionStorage.removeItem('as_computer_last_activity');
+          showToast('অনেকক্ষণ নিষ্ক্রিয় থাকার কারণে লগআউট হয়েছে। আবার পাসওয়ার্ড দিয়ে লগইন করুন।', 'warning');
+          return true;
+        }
+      } catch {}
+      return false;
+    };
+
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastWrite < 10000) return;
+      if (checkInactivity()) return;
+      lastWrite = now;
+      try {
+        sessionStorage.setItem('as_computer_last_activity', String(now));
+      } catch {}
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (!checkInactivity()) {
+          lastWrite = Date.now();
+          try {
+            sessionStorage.setItem('as_computer_last_activity', String(lastWrite));
+          } catch {}
+        }
+      }
+    };
+
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'];
+    events.forEach(ev => window.addEventListener(ev, recordActivity, { passive: true }));
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const interval = window.setInterval(checkInactivity, 30000);
+
+    return () => {
+      events.forEach(ev => window.removeEventListener(ev, recordActivity));
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(interval);
+    };
+  }, [currentUser]);
 
   // Filter actions
   const handleFilterToday = () => {
@@ -919,7 +1010,11 @@ export default function App() {
     const cleanPhone = (payload.phone || '').trim();
     const normPhone = cleanPhone.replace(/[\s\-\(\)]/g, '');
     const matchedCust = (normPhone ? customers.find(c => (c.phone || '').replace(/[\s\-\(\)]/g, '') === normPhone) : null)
-      || customers.find(c => c.name.toLowerCase() === (payload.customer || '').trim().toLowerCase());
+      || customers.find(c => {
+        if (c.name.toLowerCase() !== (payload.customer || '').trim().toLowerCase()) return false;
+        const cPhoneNorm = (c.phone || '').replace(/[\s\-\(\)]/g, '');
+        return !normPhone || !cPhoneNorm || cPhoneNorm === normPhone;
+      });
     const rawCustName = (payload.customer || '').trim();
     const normalizedCustName = !rawCustName || /^cash customer(\s*\(\d+\))?$/i.test(rawCustName) ? 'Cash Customer' : rawCustName;
     const isCashCust = normalizedCustName.toLowerCase() === 'cash customer';
@@ -979,8 +1074,8 @@ export default function App() {
         if (Math.abs(newGrand - origGrand) > 0.01) {
           throw new Error(`পুরাতন মেমোতে মোট টাকার পরিমাণ পরিবর্তন করা যাবে না! মূল বিল ছিল ${origGrand}।`);
         }
-        const origPaid = Math.round((origSale.paid || 0) * 100) / 100;
-        const newPaid = Math.round((finalRecord.paid || 0) * 100) / 100;
+        const origPaid = Math.round(getSalePaidAmount(origSale) * 100) / 100;
+        const newPaid = Math.round(getSalePaidAmount(finalRecord) * 100) / 100;
         if (Math.abs(newPaid - origPaid) > 0.01) {
           throw new Error(`পুরাতন মেমোতে পেইড টাকা পরিবর্তন করা যাবে না! মূল পেইড ছিল ${origPaid}।`);
         }
@@ -1265,7 +1360,7 @@ export default function App() {
 
     if (backendUnavailable) {
       const now = getBDNow();
-      const dateStr = payload.date || getLocalDateStr(now);
+      const dateStr = normalizeIsoDateStr(payload.date) || getLocalDateStr(now);
       if (isDateFuture(dateStr)) {
         throw new Error('ভবিষ্যতের তারিখে পেমেন্ট এন্ট্রি দেওয়া যাবে না! আজ অথবা পূর্বের তারিখ দিন।');
       }
@@ -1276,7 +1371,10 @@ export default function App() {
         c.name.trim().toLowerCase() === custTrim &&
         (!phoneNorm || !c.phone || c.phone.replace(/[\s\-\(\)]/g, '') === phoneNorm)
       );
-      if (activeSummary && payAmt > activeSummary.netBalance + 0.01) {
+      if (!activeSummary || activeSummary.netBalance <= 0.01) {
+        throw new Error(`"${(payload.customer || '').trim()}" এর কোনো বাকি পাওনা নেই!`);
+      }
+      if (payAmt > activeSummary.netBalance + 0.01) {
         throw new Error(`পেমেন্ট টাকা (${formatCurrency(payAmt)}) কাস্টমারের মোট বাকি (${formatCurrency(activeSummary.netBalance)}) থেকে বেশি হতে পারবে না!`);
       }
       const newDueRec: DueRecord = {
@@ -1319,9 +1417,14 @@ export default function App() {
     } else {
       const snap = await fetchBootstrapData();
       if (snap && snap.dueRecords.length > 0) {
-        const latestPay = snap.dueRecords.find(
-          d => d.type === 'Payment Received' && d.customer.toLowerCase() === String(payload.customer || '').trim().toLowerCase()
-        );
+        const payCustLower = String(payload.customer || '').trim().toLowerCase();
+        const payPhoneNorm = String(payload.phone || '').trim().replace(/[\s\-\(\)]/g, '');
+        const latestPay = snap.dueRecords.find(d => {
+          if (d.type !== 'Payment Received') return false;
+          if (d.customer.trim().toLowerCase() !== payCustLower) return false;
+          const dPhoneNorm = (d.phone || '').trim().replace(/[\s\-\(\)]/g, '');
+          return !payPhoneNorm || !dPhoneNorm || dPhoneNorm === payPhoneNorm;
+        });
         if (latestPay) void syncDueRecordToCloud(latestPay);
       }
     }
@@ -1340,8 +1443,15 @@ export default function App() {
     }
 
     if (backendUnavailable && Array.isArray(payload.items)) {
+      for (const it of payload.items) {
+        const pNameCheck = (it.product || '').trim();
+        const qCheck = parseFloat(it.qty) || 0;
+        if (!pNameCheck || !(qCheck > 0)) {
+          throw new Error('Valid product name and quantity greater than 0 required');
+        }
+      }
       const now = getBDNow();
-      const dateStr = payload.date || getLocalDateStr(now);
+      const dateStr = normalizeIsoDateStr(payload.date) || getLocalDateStr(now);
       const tsStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
       let grandTotal = 0;
       const summaries: string[] = [];
@@ -1350,7 +1460,7 @@ export default function App() {
 
       const offlineRows: PurchaseRecord[] = payload.items.map((it: any, idx: number) => {
         const pName = (it.product || '').trim();
-        const qVal = parseFloat(it.qty) || 1;
+        const qVal = parseFloat(it.qty) || 0;
         const uCost = parseFloat(it.unitCost) || 0;
         const tCost = parseFloat(it.totalCost) || (qVal * uCost);
         const cat = it.category || 'Stationery Products';
@@ -1450,6 +1560,9 @@ export default function App() {
 
   const handleDeletePurchase = async (id: string | number) => {
     const targetBefore = purchases.find(p => String(p.rowId) === String(id) || String(p.id) === String(id));
+    const matchingExpBefore = targetBefore?.timestamp
+      ? expenses.find(e => e.timestamp === targetBefore.timestamp && (e.desc || '').startsWith('Product Purchase:'))
+      : undefined;
     try {
       const { ok, data, error, backendUnavailable } = await safeFetchJson<any>(`/api/purchases/${id}`, { method: 'DELETE' });
       if (data?.status === 'error' || (!ok && !backendUnavailable)) {
@@ -1475,14 +1588,32 @@ export default function App() {
           return p;
         });
         const updatedPurchases = purchases.filter(p => String(p.rowId) !== String(id) && String(p.id) !== String(id));
+        let updatedExpenses = expenses;
+        let deletedExpId: number | null = null;
+        let updatedExpObj: ExpenseRecord | null = null;
+        if (matchingExpBefore) {
+          const purCost = parseFloat(String(target.totalCost)) || 0;
+          if ((matchingExpBefore.amount || 0) <= purCost + 0.01) {
+            updatedExpenses = expenses.filter(e => e.id !== matchingExpBefore.id);
+            deletedExpId = matchingExpBefore.id;
+          } else {
+            const nextAmt = Math.max(0, Math.round(((matchingExpBefore.amount || 0) - purCost) * 100) / 100);
+            updatedExpObj = { ...matchingExpBefore, amount: nextAmt };
+            updatedExpenses = expenses.map(e => (e.id === matchingExpBefore.id ? updatedExpObj! : e));
+          }
+        }
         setProducts(updatedProducts);
         setPurchases(updatedPurchases);
+        setExpenses(updatedExpenses);
         updateCachedBootstrap(prev => ({
           ...prev,
           products: updatedProducts,
-          purchases: updatedPurchases
+          purchases: updatedPurchases,
+          expenses: updatedExpenses
         }));
         void deletePurchaseFromCloud(String(target.id));
+        if (deletedExpId !== null) void deleteExpenseFromCloud(deletedExpId);
+        if (updatedExpObj) void syncExpenseToCloud(updatedExpObj);
         updatedProducts.forEach((p, idx) => {
           if (products[idx] && p.stockQty !== products[idx].stockQty) void syncProductToCloud(p);
         });
@@ -1496,6 +1627,11 @@ export default function App() {
           if (snap) {
             const pMatch = snap.products.find(p => p.name.trim().toLowerCase() === (targetBefore.product || '').trim().toLowerCase());
             if (pMatch) void syncProductToCloud(pMatch);
+            if (matchingExpBefore) {
+              const expMatch = snap.expenses.find(e => e.id === matchingExpBefore.id);
+              if (!expMatch) void deleteExpenseFromCloud(matchingExpBefore.id);
+              else if (expMatch.amount !== matchingExpBefore.amount) void syncExpenseToCloud(expMatch);
+            }
           }
         }
       }
@@ -1523,7 +1659,20 @@ export default function App() {
         throw new Error('Valid product name and quantity greater than 0 required');
       }
       const now = getBDNow();
-      const dateStr = payload.date || getLocalDateStr(now);
+      const dateStr = normalizeIsoDateStr(payload.date) || getLocalDateStr(now);
+      if (isDateFuture(dateStr)) {
+        throw new Error('ভবিষ্যতের তারিখে পেপার ব্যবহারের এন্ট্রি দেওয়া যাবে না!');
+      }
+      const targetProd = products.find(p => p.name.trim().toLowerCase() === pName.toLowerCase());
+      if (targetProd && targetProd.stockQty !== null && targetProd.stockQty !== undefined) {
+        const available = targetProd.stockQty || 0;
+        if (available <= 0) {
+          throw new Error(`"${targetProd.name}" is out of stock (Stock: 0)!`);
+        }
+        if (qVal > available) {
+          throw new Error(`Insufficient stock for "${targetProd.name}" (Available: ${available}, Requested: ${qVal})!`);
+        }
+      }
       const tsStr = `${dateStr} ${now.toTimeString().split(' ')[0]}`;
       const updatedProducts = products.map(p => {
         if (p.name.trim().toLowerCase() === pName.toLowerCase() && p.stockQty !== null && p.stockQty !== undefined) {
@@ -1602,7 +1751,7 @@ export default function App() {
       const isOldExp = Boolean(isEdit && existingExp && !isDateTodayOrYesterday(existingExp.date));
       const dateStr = isOldExp
         ? existingExp!.date
-        : (payload.date || existingExp?.date || getLocalDateStr(now));
+        : (normalizeIsoDateStr(payload.date) || existingExp?.date || getLocalDateStr(now));
       if (!isOldExp && isDateFuture(dateStr)) {
         throw new Error('ভবিষ্যতের তারিখে খরচ এন্ট্রি করা যাবে না! আজ অথবা পূর্বের তারিখ দিন।');
       }
@@ -1685,13 +1834,14 @@ export default function App() {
     }
 
     if (backendUnavailable) {
-      if (!isDateTodayOrYesterday(payload.date) || isDateFuture(payload.date)) {
+      const normPayloadDate = normalizeIsoDateStr(payload.date) || payload.date;
+      if (!isDateTodayOrYesterday(normPayloadDate) || isDateFuture(normPayloadDate)) {
         throw new Error('পুরাতন দিনের ক্যাশ ক্লোজিং পরিবর্তন করা যাবে না! শুধুমাত্র আজ অথবা গতকালের ক্যাশ ক্লোজিং সেভ করা যাবে।');
       }
       const newRec: CashClosingRecord = {
-        id: `CC-${payload.date}`,
+        id: `CC-${normPayloadDate}`,
         rowId: Date.now(),
-        date: payload.date,
+        date: normPayloadDate,
         closedAt: getBDNow().toLocaleTimeString(),
         user: payload.user || (currentUser?.username || 'Staff'),
         openingCash: payload.openingCash,
@@ -1707,7 +1857,7 @@ export default function App() {
         notes: payload.notes,
         denominations: payload.denominations
       };
-      const idx = cashClosings.findIndex(c => c.date === payload.date);
+      const idx = cashClosings.findIndex(c => normalizeIsoDateStr(c.date) === normPayloadDate);
       const updatedClosings = idx >= 0
         ? cashClosings.map((c, i) => (i === idx ? newRec : c))
         : [newRec, ...cashClosings];
@@ -1717,7 +1867,8 @@ export default function App() {
       void dispatchClientAutoBackup({ action: 'add_cash_closing', ...newRec });
     } else {
       const snap = await fetchBootstrapData();
-      const ccMatch = snap?.cashClosings.find(c => c.date === payload.date);
+      const normPayloadDate = normalizeIsoDateStr(payload.date) || payload.date;
+      const ccMatch = snap?.cashClosings.find(c => normalizeIsoDateStr(c.date) === normPayloadDate);
       if (ccMatch) void syncCashClosingToCloud(ccMatch);
     }
 
@@ -1935,7 +2086,9 @@ export default function App() {
         [payload.username.trim().toLowerCase()]: payload.password.trim()
       };
       setUserPasswords(updated);
-      localStorage.setItem('as_computer_user_passwords', JSON.stringify(updated));
+      try {
+        localStorage.removeItem('as_computer_user_passwords');
+      } catch {}
     }
 
     showToast(data?.message || (isEdit ? 'User updated!' : 'User created!'), 'success');
@@ -2000,7 +2153,7 @@ export default function App() {
             </div>
           )}
 
-          <form onSubmit={handleLogin} className="space-y-4">
+          <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
             <div>
               <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                 Staff Account
@@ -2040,6 +2193,10 @@ export default function App() {
                 </span>
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="login_password_manual"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   required
                   value={loginPassword}
                   onChange={e => setLoginPassword(e.target.value)}
@@ -2056,16 +2213,6 @@ export default function App() {
                 </button>
               </div>
             </div>
-
-            <label className="flex items-center gap-2 text-xs text-slate-300 font-semibold cursor-pointer select-none pt-1">
-              <input
-                type="checkbox"
-                checked={rememberDevice}
-                onChange={e => setRememberDevice(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-blue-600 focus:ring-blue-500 cursor-pointer"
-              />
-              <span>এই ডিভাইস মনে রাখুন (বার বার লগইন লাগবে না)</span>
-            </label>
 
             <button
               type="submit"
@@ -2470,7 +2617,7 @@ export default function App() {
               setCashClosingPrintData(record);
             } else {
               const today = getLocalDateStr();
-              const found = cashClosings.find(c => c.date === today) || null;
+              const found = cashClosings.find(c => normalizeIsoDateStr(c.date) === today) || null;
               setCashClosingPrintData(found);
             }
             setCashClosingPrintOpen(true);

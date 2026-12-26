@@ -1,7 +1,7 @@
 import React from 'react';
 import { X, Printer, Building2 } from 'lucide-react';
 import { SaleRecord } from '../../types';
-import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader } from '../../utils/helpers';
+import { formatCurrency, formatDateDisplay, formatInvoicePrintTimestamp, formatPeriodHeader, normalizeIsoDateStr } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
 interface SummaryReportModalProps {
@@ -49,7 +49,7 @@ export const SummaryReportModal: React.FC<SummaryReportModalProps> = ({
   let sumGrand = 0;
 
   sales.forEach(s => {
-    const d = (s.rawDate || s.date || '').slice(0, 10);
+    const d = normalizeIsoDateStr(s.rawDate || s.date);
     if (!dateGroups[d]) {
       dateGroups[d] = {
         date: d,
@@ -224,7 +224,14 @@ export const SummaryReportModal: React.FC<SummaryReportModalProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
-              {datesSorted.map((dStr, idx) => {
+              {datesSorted.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-8 text-center text-slate-500 font-medium">
+                    No sales records found for this period.
+                  </td>
+                </tr>
+              ) : (
+                datesSorted.map((dStr, idx) => {
                 const g = dateGroups[dStr];
                 return (
                   <tr key={idx} className="hover:bg-slate-50">
@@ -257,7 +264,8 @@ export const SummaryReportModal: React.FC<SummaryReportModalProps> = ({
                     </td>
                   </tr>
                 );
-              })}
+                })
+              )}
             </tbody>
             <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-black text-slate-900 text-xs">
               <tr>

@@ -7,7 +7,8 @@ import {
   formatInvoicePrintTimestamp,
   formatPeriodHeader,
   cleanDueDescription,
-  recalculateDueSummaries
+  recalculateDueSummaries,
+  normalizeIsoDateStr
 } from '../../utils/helpers';
 import { ReportFooter } from '../ReportFooter';
 
@@ -69,7 +70,7 @@ export const LedgerPrintModal: React.FC<LedgerPrintModalProps> = ({
 
   const filteredRecords = records.filter(r => {
     if (isSingle && !matchesSelectedCustomer(r.customer, r.phone)) return false;
-    const dt = (r.date || '').slice(0, 10);
+    const dt = normalizeIsoDateStr(r.date);
     if (month && (!dt || !dt.startsWith(month))) return false;
     if (startDate && (!dt || dt < startDate)) return false;
     if (endDate && (!dt || dt > endDate)) return false;

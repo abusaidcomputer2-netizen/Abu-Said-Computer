@@ -30,7 +30,7 @@ import {
   Award
 } from 'lucide-react';
 import { SaleRecord, DueRecord, ExpenseRecord, Product, CustomerDueSummary } from '../types';
-import { formatCurrency, normalizeCategory, getLocalDateStr, getBDNow, getSalePaidAmount, normalizeIsoDateStr } from '../utils/helpers';
+import { formatCurrency, formatDateDisplay, normalizeCategory, getLocalDateStr, getBDNow, getSalePaidAmount, normalizeIsoDateStr } from '../utils/helpers';
 
 interface DashboardViewProps {
   sales: SaleRecord[];
@@ -235,7 +235,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         staffMap[u] = { user: u, count: 0, billed: 0, paid: 0 };
       }
       staffMap[u].count += 1;
-      staffMap[u].billed += s.grandTotal;
+      staffMap[u].billed += Number(s.grandTotal) || 0;
       staffMap[u].paid += getSalePaidAmount(s);
     });
     return Object.values(staffMap).sort((a, b) => b.billed - a.billed);
@@ -258,7 +258,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     sales.forEach(s => {
       const d = normalizeIsoDateStr(s.rawDate || s.date);
       if (dayMap[d]) {
-        dayMap[d].revenue += s.grandTotal;
+        dayMap[d].revenue += Number(s.grandTotal) || 0;
         dayMap[d].count += 1;
         dayMap[d].paid += getSalePaidAmount(s);
       }
@@ -817,7 +817,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                     <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
                       <Clock className="w-2.5 h-2.5" />
-                      <span>{(s.timestamp || s.date || '--').split(' ')[0]}</span>
+                      <span>{formatDateDisplay(s.rawDate || s.date) || '--'}</span>
                       <span>•</span>
                       <span>{s.user}</span>
                     </div>

@@ -198,6 +198,9 @@ export const UserModal: React.FC<UserModalProps> = ({
               </label>
               <input
                 type="password"
+                autoComplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore="true"
                 required={!editingId}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
