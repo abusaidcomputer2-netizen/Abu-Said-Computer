@@ -656,14 +656,46 @@ export function subscribeToShopCloud(handlers: CloudRealtimeHandlers): () => voi
       collection(db, colName),
       where('ownerEmail', '==', SHOP_OWNER_EMAIL)
     );
+    let receivedSnapshot = false;
+    let cancelled = false;
+    let fallbackRunning = false;
+
+    const runOneTimeFallback = async () => {
+      if (cancelled || fallbackRunning || receivedSnapshot) return;
+      fallbackRunning = true;
+      try {
+        const snap = await getDocs(q);
+        if (cancelled || receivedSnapshot) return;
+        knownDocIds[colName] = new Set(snap.docs.map(d => d.id));
+        const items = snap.docs.map(d => mapDoc(d.data()));
+        if (items.length > 0 || colName !== CLOUD_COLLECTIONS.sales) {
+          onData(items);
+        }
+      } catch (err) {
+        console.warn(`Cloud fallback getDocs warning for ${colName}:`, err);
+      } finally {
+        fallbackRunning = false;
+      }
+    };
+
+    const fallbackTimer = setTimeout(() => {
+      if (!receivedSnapshot) {
+        void runOneTimeFallback();
+      }
+    }, 4000);
+
     const unsub = onSnapshot(
       q,
       snapshot => {
+        receivedSnapshot = true;
+        clearTimeout(fallbackTimer);
         knownDocIds[colName] = new Set(snapshot.docs.map(d => d.id));
         const items = snapshot.docs.map(d => mapDoc(d.data()));
         onData(items);
       },
       error => {
+        clearTimeout(fallbackTimer);
+        void runOneTimeFallback();
         try {
           handleFirestoreError(error, OperationType.LIST, colName);
         } catch (wrapped) {
@@ -673,7 +705,11 @@ export function subscribeToShopCloud(handlers: CloudRealtimeHandlers): () => voi
         }
       }
     );
-    unsubs.push(unsub);
+    unsubs.push(() => {
+      cancelled = true;
+      clearTimeout(fallbackTimer);
+      unsub();
+    });
   };
 
   listen<User>(

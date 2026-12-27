@@ -262,12 +262,29 @@ export default function App() {
 
   const CACHE_VERSION = 'v13_clean_due';
 
-  // Resilient Dual-Layer Cache Updater (localStorage + IndexedDB, always stamps cacheVersion)
+  // Resilient Dual-Layer Cache Updater (bases updates on live in-memory ref so concurrent
+  // cloud callbacks never overwrite sales with a stale/partial localStorage read)
   const updateCachedBootstrap = (updater: (prev: any) => any) => {
     try {
-      const cachedStr = localStorage.getItem('as_computer_cached_bootstrap');
-      let curr = cachedStr ? JSON.parse(cachedStr) : {};
-      const updated = updater({ cacheVersion: CACHE_VERSION, ...curr });
+      const base = {
+        cacheVersion: CACHE_VERSION,
+        ...latestDataRef.current,
+        dueTotals,
+        customerSummaries
+      };
+      const updated = updater(base);
+      latestDataRef.current = {
+        users: Array.isArray(updated.users) ? updated.users : latestDataRef.current.users,
+        products: Array.isArray(updated.products) ? updated.products : latestDataRef.current.products,
+        customers: Array.isArray(updated.customers) ? updated.customers : latestDataRef.current.customers,
+        sales: Array.isArray(updated.sales)
+          ? updated.sales
+          : (Array.isArray(updated.records) ? updated.records : latestDataRef.current.sales),
+        dueRecords: Array.isArray(updated.dueRecords) ? updated.dueRecords : latestDataRef.current.dueRecords,
+        expenses: Array.isArray(updated.expenses) ? updated.expenses : latestDataRef.current.expenses,
+        purchases: Array.isArray(updated.purchases) ? updated.purchases : latestDataRef.current.purchases,
+        cashClosings: Array.isArray(updated.cashClosings) ? updated.cashClosings : latestDataRef.current.cashClosings
+      };
       saveLocalBootstrapSnapshot(updated, CACHE_VERSION);
     } catch (e) {
       console.error('Failed to update cached bootstrap', e);
@@ -303,7 +320,8 @@ export default function App() {
 
             const mergedProducts = apiProducts.length > 0 ? apiProducts : (cached?.products?.length ? cached.products : FALLBACK_PRODUCTS);
             const mergedCustomers = apiCustomers;
-            const mergedSales = apiSales.length > 0 ? apiSales : (cached?.records?.length ? cached.records : []);
+            const cachedSalesArr = (cached?.sales?.length ? cached.sales : (cached?.records?.length ? cached.records : []));
+            const mergedSales = apiSales.length > 0 ? apiSales : cachedSalesArr;
 
             setUsers(data.users || FALLBACK_USERS);
             setProducts(mergedProducts);
@@ -545,7 +563,11 @@ export default function App() {
     const startSync = async () => {
       setIsCloudSyncing(true);
       try {
-        await uploadMissingRecordsToCloud(latestDataRef.current);
+        try {
+          await uploadMissingRecordsToCloud(latestDataRef.current);
+        } catch (uploadErr) {
+          console.warn('Initial cloud upload check warning (continuing live sync):', uploadErr);
+        }
         if (cancelled) return;
         unsubscribe = subscribeToShopCloud({
           onUsers: items => {
@@ -615,6 +637,9 @@ export default function App() {
           },
           onError: err => {
             console.warn('Cloud sync listener warning:', err.message);
+            if (err.message.toLowerCase().includes('quota')) {
+              showToast('ক্লাউড ডাটা সিঙ্ক কোটা শেষ হয়েছে! আগামীকাল রিসেট হবে অথবা লোকাল ক্যাশ ব্যবহার হচ্ছে।', 'warning');
+            }
           }
         });
       } catch (err) {

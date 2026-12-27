@@ -66,7 +66,12 @@ export async function loadFromIdb(): Promise<any | null> {
 }
 
 export function saveLocalBootstrapSnapshot(snapshot: any, cacheVersion: string): void {
-  const payload = { ...snapshot, cacheVersion };
+  const salesArr = Array.isArray(snapshot?.sales)
+    ? snapshot.sales
+    : (Array.isArray(snapshot?.records) ? snapshot.records : []);
+  // Store sales only once so we never double the payload and hit localStorage's 5MB limit
+  const { records: _dupRecords, ...rest } = snapshot || {};
+  const payload = { ...rest, sales: salesArr, cacheVersion };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch (e) {
@@ -75,50 +80,55 @@ export function saveLocalBootstrapSnapshot(snapshot: any, cacheVersion: string):
   void saveToIdb(payload);
 }
 
-function migrateLegacySnapshot(parsed: any, cacheVersion: string): any | null {
-  if (!parsed) return null;
-  if (parsed.cacheVersion === cacheVersion) return parsed;
-  const hasUserData =
+function normalizeSnapshot(parsed: any, cacheVersion: string): any | null {
+  if (!parsed || typeof parsed !== 'object') return null;
+  const salesArr = Array.isArray(parsed.sales) && parsed.sales.length > 0
+    ? parsed.sales
+    : (Array.isArray(parsed.records) ? parsed.records : []);
+  const hasAnyData =
+    salesArr.length > 0 ||
     (parsed.expenses && parsed.expenses.length > 0) ||
     (parsed.purchases && parsed.purchases.length > 0) ||
     (parsed.cashClosings && parsed.cashClosings.length > 0) ||
-    (parsed.records && parsed.records.length > 0);
-  if (!hasUserData) return null;
+    (parsed.dueRecords && parsed.dueRecords.length > 0) ||
+    (parsed.products && parsed.products.length > 0);
+  if (!hasAnyData) return null;
 
-  // Permanently clear historical due records when migrating older caches into clean due version
-  const migrated = {
+  // Preserve ALL records (never wipe dueRecords/sales on cache version change)
+  return {
     ...parsed,
     cacheVersion,
-    dueRecords: [],
-    customerSummaries: [],
-    dueTotals: { shopTotalDue: 0, shopTotalPaid: 0, netDue: 0 }
+    sales: salesArr,
+    records: salesArr,
+    dueRecords: Array.isArray(parsed.dueRecords) ? parsed.dueRecords : []
   };
-  saveLocalBootstrapSnapshot(migrated, cacheVersion);
-  return migrated;
 }
 
 export async function loadLocalBootstrapSnapshot(cacheVersion: string): Promise<any | null> {
+  let lsSnap: any | null = null;
   try {
     const cachedStr = localStorage.getItem(STORAGE_KEY);
     if (cachedStr) {
-      const parsed = JSON.parse(cachedStr);
-      const result = migrateLegacySnapshot(parsed, cacheVersion);
-      if (result) return result;
+      lsSnap = normalizeSnapshot(JSON.parse(cachedStr), cacheVersion);
     }
   } catch {
     // Ignore parse failure
   }
 
-  const idbData = await loadFromIdb();
-  const migratedIdb = migrateLegacySnapshot(idbData, cacheVersion);
-  if (migratedIdb) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(migratedIdb));
-    } catch {}
-    return migratedIdb;
+  const idbRaw = await loadFromIdb();
+  const idbSnap = normalizeSnapshot(idbRaw, cacheVersion);
+
+  // Always prefer the snapshot that actually holds sales (never let a partial cache hide sales)
+  let chosen: any | null = null;
+  if (lsSnap && idbSnap) {
+    const lsSalesCount = lsSnap.sales?.length || 0;
+    const idbSalesCount = idbSnap.sales?.length || 0;
+    chosen = idbSalesCount > lsSalesCount ? idbSnap : lsSnap;
+  } else {
+    chosen = lsSnap || idbSnap;
   }
 
-  return null;
+  return chosen;
 }
 
 export async function clearLocalBootstrapSnapshot(): Promise<void> {
